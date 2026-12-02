@@ -1,4 +1,4 @@
 
 [workspace]
-members = ["scmclient","scmserver"]
+members = ["scmclient","scmcommon","scmserver"]
 resolver = "3"

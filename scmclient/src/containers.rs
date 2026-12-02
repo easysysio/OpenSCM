@@ -24,7 +24,6 @@
 // inside the OS container" (design doc §2).
 // =============================================================================
 
-use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use serde_json::Value;
 #[cfg(target_os = "linux")]
@@ -32,28 +31,9 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 use tracing::debug;
 
-/// One discovered container, ready to ship in the heartbeat payload.
-/// Mirrors the columns of the `containers` table 1-to-1.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DiscoveredContainer {
-    pub runtime:         String,              // "docker" | "podman"
-    pub runtime_id:      String,
-    pub name:            String,
-    pub image:           Option<String>,
-    pub image_digest:    Option<String>,
-    pub status:          Option<String>,
-    pub ip:              Option<String>,
-    pub is_privileged:   Option<bool>,
-    pub run_user:        Option<String>,
-    pub network_mode:    Option<String>,
-    /// Stored as a JSON-encoded string for compact transit + cheap server-side storage.
-    pub exposed_ports:   Option<String>,
-    pub mounts:          Option<String>,
-    pub capabilities_add: Option<String>,
-    pub read_only_fs:    Option<bool>,
-    pub restart_policy:  Option<String>,
-    pub health_check:    Option<bool>,
-}
+// One discovered container, ready to ship in the heartbeat payload; defined
+// in scmcommon because the heartbeat message carries it.
+pub use scmcommon::protocol::DiscoveredContainer;
 
 // ============================================================
 // Public entry point

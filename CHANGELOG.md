@@ -6,6 +6,9 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+### Changed
+- **Internal: the agent's protocol code moved into a shared crate, `scmcommon`**, the first step toward scmproxy (docs/design/1.2.0-scmproxy.md). Message types, signing, send times and nonces, the per-server identity files and the trust rules for server replies now live there, so the agent and the coming proxy use one implementation. No change in behaviour: the agent sends the same messages and keeps the same files, and its tests moved with the code. `release.sh` now bumps the new crate's version too.
+
 ---
 
 ## [1.1.6] - 2026-11-18
