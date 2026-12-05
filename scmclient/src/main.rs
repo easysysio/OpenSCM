@@ -5,6 +5,7 @@ mod compliance;
 mod runner;
 mod containers;
 mod fixes;
+mod tlspin;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Version stamp — machine-readable from the outside.
@@ -222,6 +223,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // 3c. `--reset-proxy-cert`: forget the certificate pinned on first use
+    //     for the configured server URL's host (pin_certificate = "first-use",
+    //     src/tlspin.rs). The next connection pins the certificate it sees.
+    if args.iter().any(|a| a == "--reset-proxy-cert") {
+        let config = config::get_config()?;
+        match tlspin::reset(agent::identity_dir(), &config.server.url)? {
+            Some(path) => println!(
+                "Forgot the certificate pinned for {} ({}). The next connection pins the certificate it is shown.",
+                config.server.url, path.display()
+            ),
+            None => println!("No certificate was pinned for {}.", config.server.url),
+        }
+        return Ok(());
+    }
+
     let _instance_lock = match tokio::task::spawn_blocking(acquire_instance_lock).await?? {
         Some(file) => file,
         None => return Ok(()),
@@ -270,6 +286,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Client Version : {}", version);
     info!("Heartbeat      : {} seconds", heartbeat_secs);
     info!("Log Level      : {}", log_level);
+    let pin = tlspin::parse_pin(config.server.pin_certificate.as_deref()).map_err(|e| {
+        error!("Configuration error: {}", e);
+        e
+    })?;
+    match &pin {
+        None => {}
+        Some(tlspin::Pin::FirstUse) => info!("Certificate    : CA-signed, or pinned on first use"),
+        Some(tlspin::Pin::Fingerprint(_)) => info!("Certificate    : CA-signed, or the one in pin_certificate"),
+    }
     info!("=============================================================");
 
     if config.client.cmd_enabled.unwrap_or(false) {
@@ -286,9 +311,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // connection pool only kicks in when the same Client instance is reused,
     // so building per-cycle was throwing away pooled connections and TLS
     // sessions every interval.
-    let http_client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
+    // With server.pin_certificate set, its TLS check also accepts the pinned
+    // certificate of a self-signed scmproxy (src/tlspin.rs).
+    let http_client = tlspin::http_client(pin, agent::identity_dir(), Duration::from_secs(15))
         .map_err(|e| {
             error!("Failed to build HTTP client: {}", e);
             e
@@ -369,6 +394,9 @@ OPTIONS:
     --reset-server-key  Forget the pinned server key; the next check-in trusts the key
                         the server presents. Needed after the server is reinstalled,
                         or when the agent missed a key rotation's grace period.
+    --reset-proxy-cert  Forget the certificate pinned on first use (server.pin_certificate
+                        = "first-use"); the next connection pins the one it is shown.
+                        Needed after the proxy's certificate is replaced.
 
 RUN OPTIONS (for `scmclient run`):
     --policy <FILE>     Path to an OpenSCM policy JSON file (required)

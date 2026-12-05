@@ -3487,6 +3487,7 @@ dependencies = [
  "local-ip-address",
  "os_info",
  "rand 0.8.7",
+ "rcgen",
  "regex",
  "reqwest",
  "rustls",
@@ -3498,10 +3499,13 @@ dependencies = [
  "sha2 0.10.9",
  "sysinfo",
  "tokio",
+ "tokio-rustls",
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uzers",
+ "webpki-roots",
  "winreg",
 ]
 

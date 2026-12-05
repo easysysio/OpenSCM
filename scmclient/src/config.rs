@@ -63,6 +63,7 @@ const CURRENT_REGISTRY_KEYS: &[&str] = &[
     "CmdEnabled",
     "PsEnabled",
     "EnrollmentToken",
+    "PinCertificate",
 ];
 
 // ============================================================
@@ -85,6 +86,11 @@ pub struct ServerConfig {
     /// Approval bypass only — see docs/design/0.6.0-enrollment-tokens.md.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enrollment_token: Option<String>,
+    /// Certificate pinning for a server or scmproxy whose certificate no
+    /// public CA signs: "first-use" or a SHA-256 fingerprint. Unset = public
+    /// CAs only, as before 1.2.0. See src/tlspin.rs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_certificate: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Clone, Serialize, Default)]
@@ -107,6 +113,7 @@ impl Default for Config {
                 url:          "http://localhost:8000".to_string(),
                 organization: "default".to_string(),
                 enrollment_token: None,
+                pin_certificate: None,
             },
             client: ClientConfig {
                 heartbeat:   Some("300".to_string()),
@@ -164,6 +171,7 @@ impl Config {
                 key.set_value("ServerURL",    &self.server.url)?;
                 key.set_value("Organization", &self.server.organization)?;
                 if let Some(tok) = &self.server.enrollment_token { key.set_value("EnrollmentToken", tok)?; }
+                if let Some(pin) = &self.server.pin_certificate { key.set_value("PinCertificate", pin)?; }
 
                 if let Some(hb)  = &self.client.heartbeat   { key.set_value("Heartbeat",  hb)?; }
                 if let Some(ll)  = &self.client.loglevel     { key.set_value("LogLevel",   ll)?; }
@@ -249,8 +257,13 @@ fn load_from_registry() -> Result<Config, Box<dyn Error>> {
         if t.is_empty() { None } else { Some(t) }
     };
 
+    let pin_certificate = {
+        let p = read_val("PinCertificate", "");
+        if p.is_empty() { None } else { Some(p) }
+    };
+
     let (config, changed) = Config {
-        server: ServerConfig { url, organization, enrollment_token },
+        server: ServerConfig { url, organization, enrollment_token, pin_certificate },
         client: ClientConfig {
             heartbeat:   Some(read_val("Heartbeat",  "300")),
             loglevel:    Some(read_val("LogLevel",   "info")),

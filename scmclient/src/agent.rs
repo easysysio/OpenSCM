@@ -397,7 +397,7 @@ struct SystemInfo {
 // ─────────────────────────────────────────────────────────────────────────────
 // identity_dir — the folder holding every per-server identity file.
 // ─────────────────────────────────────────────────────────────────────────────
-fn identity_dir() -> &'static Path {
+pub fn identity_dir() -> &'static Path {
     Path::new(key_path())
         .parent()
         .expect("Core key directory must have a parent path")
