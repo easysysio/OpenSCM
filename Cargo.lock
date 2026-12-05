@@ -3499,6 +3499,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "scmproxy"
+version = "1.1.6"
+dependencies = [
+ "axum",
+ "fs2",
+ "gethostname",
+ "local-ip-address",
+ "os_info",
+ "rand 0.8.7",
+ "reqwest",
+ "rustls",
+ "scmcommon",
+ "scmserver",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "scmserver"
 version = "1.1.6"
 dependencies = [

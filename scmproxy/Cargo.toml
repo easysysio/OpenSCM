@@ -1,0 +1,30 @@
+[package]
+name = "scmproxy"
+version = "1.1.6"
+edition = "2024"
+authors = ["Yariv Hakim <yariv@openscm.io>"]
+license = "Apache-2.0"
+description = "OpenSCM proxy: relays agents in segmented networks to the OpenSCM server"
+
+[dependencies]
+scmcommon = { path = "../scmcommon" }
+tokio = { version = "1", features = ["full"] }
+# Same TLS setup as the agent (see scmclient/Cargo.toml): ring provider,
+# installed at startup, so the proxy cross-compiles like the agent.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "webpki-roots", "json", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8.23"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+gethostname = "0.2"
+local-ip-address = "0.5"
+os_info = "3.8"
+fs2 = "0.4"
+rand = "0.8"
+
+[dev-dependencies]
+scmserver = { path = "../scmserver" }
+axum = "0.8.4"
+sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio"] }

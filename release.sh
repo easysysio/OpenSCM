@@ -127,7 +127,7 @@ ok "audit clean"
 if [[ $DRY_RUN -eq 1 ]]; then
     echo
     info "Dry run — files that would change:"
-    echo "    CE:   scmserver/Cargo.toml scmclient/Cargo.toml scmcommon/Cargo.toml Cargo.lock CHANGELOG.md"
+    echo "    CE:   scmserver/Cargo.toml scmclient/Cargo.toml scmcommon/Cargo.toml scmproxy/Cargo.toml Cargo.lock CHANGELOG.md"
     echo "          docs/start/downloads.md docs/start/installation.md docs/guide/containers.md"
     echo "    SaaS: Cargo.toml Cargo.lock CHANGELOG.md .gitea/workflows/build_stable.yml"
     echo "    ($(grep -c "$CE_OLD" "$CE_DIR/docs/start/downloads.md" || echo 0) version refs in downloads.md alone)"
@@ -140,7 +140,7 @@ info "Updating CE"
 # One perl invocation per file: under -i, $. does not reset between files,
 # so a line-number guard silently stops matching after the first one — which
 # is exactly how the client version got left behind during testing.
-for manifest in scmserver/Cargo.toml scmclient/Cargo.toml scmcommon/Cargo.toml; do
+for manifest in scmserver/Cargo.toml scmclient/Cargo.toml scmcommon/Cargo.toml scmproxy/Cargo.toml; do
     perl -pi -e "s/^version = \"\Q$CE_OLD\E\"/version = \"$VERSION\"/ if \$. < 10" \
         "$CE_DIR/$manifest"
     grep -q "^version = \"$VERSION\"" "$CE_DIR/$manifest" \
