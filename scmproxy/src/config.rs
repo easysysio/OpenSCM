@@ -12,6 +12,13 @@
 //   log_level      = "info"                          # optional
 //   state_dir      = "/var/lib/openscm/scmproxy"     # optional
 //
+//   [listen]                                         # all optional
+//   address        = "0.0.0.0:8443"
+//   cert_file      = "/etc/openscm/scmproxy.crt"     # with key_file; else a
+//   key_file       = "/etc/openscm/scmproxy.key"     # self-signed one is made
+//   names          = ["proxy.dmz.example.com"]       # extra names for it
+//   allowed_agents = ["10.20.0.0/16", "10.30.1.5"]   # empty = any address
+//
 // No enrollment token: a proxy is always approved by an Admin
 // (docs/design/1.2.0-scmproxy.md, R2). The state folder holds the proxy's
 // identity and is its own, apart from any agent on the same host (R7).
@@ -22,12 +29,15 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/openscm/scmproxy.config";
 pub const DEFAULT_STATE_DIR: &str = "/var/lib/openscm/scmproxy";
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 60;
+pub const DEFAULT_LISTEN_ADDRESS: &str = "0.0.0.0:8443";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     pub server: ServerConfig,
     #[serde(default)]
     pub proxy: ProxyConfig,
+    #[serde(default)]
+    pub listen: ListenConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -42,6 +52,18 @@ pub struct ProxyConfig {
     pub heartbeat_secs: Option<u64>,
     pub log_level: Option<String>,
     pub state_dir: Option<PathBuf>,
+}
+
+// Where agents reach the proxy (docs/design/1.2.0-scmproxy.md, R4).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ListenConfig {
+    pub address: Option<String>,
+    pub cert_file: Option<PathBuf>,
+    pub key_file: Option<PathBuf>,
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub allowed_agents: Vec<String>,
 }
 
 fn default_organization() -> String { "default".into() }
@@ -68,6 +90,14 @@ impl Config {
         if !(url.starts_with("https://") || url.starts_with("http://")) {
             return Err(format!("server.url must start with https:// or http:// (got '{url}')"));
         }
+        cfg.listen_address().parse::<std::net::SocketAddr>()
+            .map_err(|_| format!("listen.address must be an address and port, like {DEFAULT_LISTEN_ADDRESS} (got '{}')", cfg.listen_address()))?;
+        if cfg.listen.cert_file.is_some() != cfg.listen.key_file.is_some() {
+            return Err("listen.cert_file and listen.key_file go together".into());
+        }
+        for a in &cfg.listen.allowed_agents {
+            parse_net(a).ok_or_else(|| format!("listen.allowed_agents: '{a}' is not an address or a network like 10.20.0.0/16"))?;
+        }
         Ok(cfg)
     }
 
@@ -83,6 +113,22 @@ impl Config {
     }
 
     pub fn log_level(&self) -> &str { self.proxy.log_level.as_deref().unwrap_or("info") }
+
+    pub fn listen_address(&self) -> &str {
+        self.listen.address.as_deref().map(str::trim).unwrap_or(DEFAULT_LISTEN_ADDRESS)
+    }
+
+    // The networks agents may connect from; empty means any.
+    pub fn allowed_agents(&self) -> Vec<ipnet::IpNet> {
+        self.listen.allowed_agents.iter().filter_map(|a| parse_net(a)).collect()
+    }
+}
+
+// A network ("10.20.0.0/16") or a single address ("10.30.1.5").
+fn parse_net(s: &str) -> Option<ipnet::IpNet> {
+    let s = s.trim();
+    s.parse::<ipnet::IpNet>().ok()
+        .or_else(|| s.parse::<std::net::IpAddr>().ok().map(ipnet::IpNet::from))
 }
 
 
@@ -98,6 +144,21 @@ mod tests {
         assert_eq!(c.heartbeat_secs(), DEFAULT_HEARTBEAT_SECS);
         assert_eq!(c.state_dir(), PathBuf::from(DEFAULT_STATE_DIR));
         assert_eq!(c.log_level(), "info");
+        assert_eq!(c.listen_address(), DEFAULT_LISTEN_ADDRESS);
+        assert!(c.allowed_agents().is_empty());
+    }
+
+    #[test]
+    fn the_listen_section_is_checked() {
+        let base = "[server]\nurl = \"https://x\"\n[listen]\n";
+        let c = Config::parse(&format!("{base}allowed_agents = [\"10.20.0.0/16\", \"10.30.1.5\"]\n")).unwrap();
+        let nets = c.allowed_agents();
+        assert!(nets[0].contains(&"10.20.9.9".parse::<std::net::IpAddr>().unwrap()));
+        assert!(nets[1].contains(&"10.30.1.5".parse::<std::net::IpAddr>().unwrap()));
+        assert!(!nets[1].contains(&"10.30.1.6".parse::<std::net::IpAddr>().unwrap()));
+        assert!(Config::parse(&format!("{base}allowed_agents = [\"10.20.0.0/99\"]\n")).is_err());
+        assert!(Config::parse(&format!("{base}address = \"8443\"\n")).is_err());
+        assert!(Config::parse(&format!("{base}cert_file = \"/x.crt\"\n")).is_err(), "a cert without its key");
     }
 
     #[test]

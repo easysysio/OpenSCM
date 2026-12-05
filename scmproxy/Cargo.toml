@@ -14,7 +14,7 @@ tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "webpki-roots", "json", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["raw_value"] }
 toml = "0.8.23"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -23,8 +23,22 @@ local-ip-address = "0.5"
 os_info = "3.8"
 fs2 = "0.4"
 rand = "0.8"
+# The proxy's listener: TLS over the agent endpoints (docs/design/1.2.0-scmproxy.md, R4).
+axum = "0.8.4"
+tower = "0.5"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+# Self-signed certificate on first start; ring, as everywhere else in the build.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+ipnet = "2"
+# PEM loading for the certificate files; the date for the certificate's
+# validity; the certificate fingerprint operators check.
+rustls-pki-types = { version = "1", features = ["std"] }
+jiff = "1.0"
+sha2 = "0.10"
+base64 = "0.22"
 
 [dev-dependencies]
 scmserver = { path = "../scmserver" }
-axum = "0.8.4"
 sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio"] }

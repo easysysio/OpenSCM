@@ -13,7 +13,8 @@ use axum::extract::{Extension, Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect};
 use axum::Json;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use tera::{Context, Tera};
@@ -22,7 +23,7 @@ use tracing::{debug, error, info, warn};
 use crate::auth;
 use crate::client::{claim_request, decode_public_key, reject, sign_response_for, verify_signature, within_clock_window, Table};
 use crate::handlers::{render_template, ClientIp};
-use crate::models::{AuthSession, ErrorQuery, SignedRequest, UnsignedPayload, UserRole};
+use crate::models::{AuthSession, ErrorQuery, SignedRequest, SignedResult, UnsignedPayload, UserRole};
 
 // The protocol scmproxy speaks: protocol 1 plus `role: "proxy"`.
 pub const PROXY_PROTOCOL: i64 = 2;
@@ -292,6 +293,123 @@ async fn heartbeat(
         reply["server_public_key"] = serde_json::json!(k);
     }
     signed(pool, tenant_id, reply, payload).await
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The relay envelope (docs/design/1.2.0-scmproxy.md, R1/R2): an agent's own
+// signed request, unchanged, wrapped and signed by the proxy that carried it.
+// ─────────────────────────────────────────────────────────────────────────────
+#[derive(Deserialize)]
+pub struct Envelope {
+    pub payload: Box<RawValue>,
+    pub signature: String,
+}
+
+#[derive(Deserialize)]
+struct EnvelopePayload {
+    proxy_id: i64,
+    organization: String,
+    // Which agent endpoint the inner request was sent to.
+    path: String,
+    // The agent's address as the proxy saw it.
+    agent_addr: String,
+    sent_at_ms: i64,
+    inner: Box<RawValue>,
+}
+
+// The organization an agent request names (`organization`, or the older
+// `tenant_id`); empty means the default organization, as in the handlers.
+fn inner_organization(inner: &RawValue) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(inner.get()).ok()?;
+    let payload = v.get("payload")?;
+    let org = payload.get("organization").or_else(|| payload.get("tenant_id"))
+        .and_then(|o| o.as_str()).unwrap_or("");
+    Some(if org.is_empty() { "default".into() } else { org.to_string() })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /proxy/relay  [scmproxy — no session auth, Ed25519 signed]
+// An agent's request carried by an approved proxy. The envelope must be
+// signed by the proxy's key, sent within the clock window, for an agent
+// endpoint, and for the proxy's own organization; the inner request then
+// goes through the agent handler unchanged, which checks the AGENT's
+// signature, nonce and send time as for a direct request. The agent's
+// address comes from the envelope, and the system is marked as behind this
+// proxy. The handler's answer is returned as it is.
+//
+// No "newer than the last envelope" rule: a proxy carries many agents at
+// once and their envelopes may arrive out of order. A replayed envelope only
+// replays the inner request, which the agent's own checks refuse.
+// ─────────────────────────────────────────────────────────────────────────────
+pub async fn relay(
+    Extension(pool): Extension<SqlitePool>,
+    Extension(sync_tx): Extension<tokio::sync::mpsc::Sender<()>>,
+    Json(env): Json<Envelope>,
+) -> axum::response::Response {
+    let p: EnvelopePayload = match serde_json::from_str(env.payload.get()) {
+        Ok(p) => p,
+        Err(e) => {
+            warn!("Relay with an unreadable envelope: {}", e);
+            return reject(StatusCode::BAD_REQUEST, "Invalid envelope");
+        }
+    };
+    let tenant_id = if p.organization.is_empty() { "default".to_string() } else { p.organization.clone() };
+
+    let row: Option<(String, String)> = match sqlx::query_as(
+        "SELECT key, status FROM proxies WHERE id = ? AND tenant_id = ?",
+    )
+    .bind(p.proxy_id)
+    .bind(&tenant_id)
+    .fetch_optional(&pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            error!("DB error fetching proxy {}: {}", p.proxy_id, e);
+            return reject(StatusCode::INTERNAL_SERVER_ERROR, "Database error");
+        }
+    };
+    let Some((key, status)) = row else {
+        warn!("Relay from unknown proxy {} (tenant '{}') refused.", p.proxy_id, tenant_id);
+        return reject(StatusCode::FORBIDDEN, "Unknown proxy");
+    };
+    if let Err(e) = verify_signature(&env.payload, &env.signature, &key) {
+        warn!("SECURITY: relay envelope not signed by proxy {} (tenant '{}'): {}", p.proxy_id, tenant_id, e);
+        return reject(StatusCode::UNAUTHORIZED, "Invalid envelope signature");
+    }
+    if status != "active" {
+        return reject(StatusCode::FORBIDDEN, "This proxy is not approved yet; an Admin approves it under Systems → Proxies");
+    }
+    if let Err(resp) = within_clock_window(Some(p.sent_at_ms)) {
+        return resp;
+    }
+    let Ok(agent_ip) = p.agent_addr.parse::<std::net::IpAddr>() else {
+        return reject(StatusCode::BAD_REQUEST, "Invalid agent address");
+    };
+    if inner_organization(&p.inner).as_deref() != Some(tenant_id.as_str()) {
+        warn!("SECURITY: proxy {} (tenant '{}') relayed a request for another organization; refused.", p.proxy_id, tenant_id);
+        return reject(StatusCode::FORBIDDEN, "A proxy relays only its own organization's agents");
+    }
+
+    let agent_ip = agent_ip.to_string();
+    match p.path.as_str() {
+        "/send" => match serde_json::from_str::<SignedRequest>(p.inner.get()) {
+            Ok(inner) => crate::client::send_inner(pool, &agent_ip, inner, Some(p.proxy_id)).await,
+            Err(_) => reject(StatusCode::BAD_REQUEST, "Invalid relayed request"),
+        },
+        "/result" => match serde_json::from_str::<SignedResult>(p.inner.get()) {
+            Ok(inner) => crate::client::receive_result_inner(pool, sync_tx, inner).await,
+            Err(_) => reject(StatusCode::BAD_REQUEST, "Invalid relayed request"),
+        },
+        "/fix_result" => match serde_json::from_str::<SignedResult>(p.inner.get()) {
+            Ok(inner) => crate::client::receive_fix_result_inner(pool, inner).await,
+            Err(_) => reject(StatusCode::BAD_REQUEST, "Invalid relayed request"),
+        },
+        other => {
+            warn!("Proxy {} tried to relay to '{}'; refused.", p.proxy_id, other);
+            reject(StatusCode::BAD_REQUEST, "A proxy relays only /send, /result and /fix_result")
+        }
+    }
 }
 
 // One row of the Proxies page.

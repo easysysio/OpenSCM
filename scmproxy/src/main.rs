@@ -3,11 +3,13 @@
 //
 // Runs as its own unprivileged service, apart from any agent on the same host
 // (docs/design/1.2.0-scmproxy.md, R7): its own config, state folder, lock and
-// identity. This step enrolls with the server and checks in on a heartbeat;
-// an Admin approves it under Systems → Proxies.
+// identity. It enrolls with the server and checks in on a heartbeat (an Admin
+// approves it under Systems → Proxies), and listens over TLS for the agents
+// of its network zone, relaying their requests to the server.
 // =============================================================================
 use scmproxy::checkin::{self, Status};
 use scmproxy::config::{Config, DEFAULT_CONFIG_PATH};
+use scmproxy::{relay, tls};
 use std::path::PathBuf;
 use std::time::Duration;
 use tracing::{error, info, warn};
@@ -79,6 +81,29 @@ async fn main() -> std::process::ExitCode {
         Ok(c) => c,
         Err(e) => { error!("Failed to build the HTTP client: {e}"); return std::process::ExitCode::FAILURE; }
     };
+
+    // The identity exists before the listener needs it (made once, here).
+    if let Err(e) = checkin::load_identity(&cfg) {
+        error!("Cannot load or create this proxy's identity: {e}");
+        return std::process::ExitCode::FAILURE;
+    }
+    let (tls_config, print) = match tls::server_config(&cfg) {
+        Ok(t) => t,
+        Err(e) => { error!("TLS setup failed: {e}"); return std::process::ExitCode::FAILURE; }
+    };
+    let listener = match tokio::net::TcpListener::bind(cfg.listen_address()).await {
+        Ok(l) => l,
+        Err(e) => { error!("Cannot listen on {}: {e}", cfg.listen_address()); return std::process::ExitCode::FAILURE; }
+    };
+    let relay_http = match reqwest::Client::builder().timeout(Duration::from_secs(30)).build() {
+        Ok(c) => c,
+        Err(e) => { error!("Failed to build the HTTP client: {e}"); return std::process::ExitCode::FAILURE; }
+    };
+    info!("Listening for agents on {} (certificate SHA-256 {}).", tls::describe(&listener), print);
+    if cfg.allowed_agents().is_empty() {
+        info!("Any address may connect; set listen.allowed_agents to limit it.");
+    }
+    tokio::spawn(tls::serve(listener, tls_config, relay::router(cfg.clone(), relay_http)));
 
     let mut last: Option<Status> = None;
     loop {

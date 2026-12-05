@@ -360,6 +360,21 @@ pub async fn send(
     ip: crate::handlers::ClientIp,
     Json(signed_req): Json<SignedRequest>,
 ) -> impl IntoResponse {
+    send_inner(pool, ip.as_str(), signed_req, None).await
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// send_inner — /send itself. `ip` is the agent's address (for the
+// registration rate limit): the connection's, or the one an approved proxy
+// reports. `via` is that proxy's ID, recorded on the system as via_proxy_id;
+// None for a direct check-in, which clears it (docs/design/1.2.0-scmproxy.md, R6).
+// ─────────────────────────────────────────────────────────────────────────────
+pub(crate) async fn send_inner(
+    pool: SqlitePool,
+    ip: &str,
+    signed_req: SignedRequest,
+    via: Option<i64>,
+) -> axum::response::Response {
     // Parse the typed payload from the raw bytes.
     // `signed_req.payload` is a RawValue — exact bytes as received.
     // Parsing into UnsignedPayload here only to extract fields; signature
@@ -557,8 +572,8 @@ pub async fn send(
         // Without a token, a new system lands in the pending queue: limit how
         // many one client address can put there (design D6).
         if token_opt.is_none()
-            && let Some(left) = crate::rate_limit::REGISTER_PENDING.locked(ip.as_str()) {
-            warn!("Registration from {} refused: rate limited", ip.as_str());
+            && let Some(left) = crate::rate_limit::REGISTER_PENDING.locked(ip) {
+            warn!("Registration from {} refused: rate limited", ip);
             return reject(
                 StatusCode::TOO_MANY_REQUESTS,
                 &crate::rate_limit::retry_message("new registrations from this address", left),
@@ -585,8 +600,8 @@ pub async fn send(
             };
             let status = if outcome == Some(TokenOutcome::Approved) { "active" } else { "pending" };
             sqlx::query(
-                "INSERT INTO systems (tenant_id, key, name, ver, os, ip, arch, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO systems (tenant_id, key, name, ver, os, ip, arch, status, via_proxy_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(tenant_id)
             .bind(&payload.public_key)
@@ -596,6 +611,7 @@ pub async fn send(
             .bind(&payload.ip)
             .bind(&payload.arch)
             .bind(status)
+            .bind(via)
             .execute(&mut *tx)
             .await?;
             let id: i64 = sqlx::query_scalar("SELECT last_insert_rowid()")
@@ -609,7 +625,7 @@ pub async fn send(
             Ok((new_id, outcome)) => {
                 let auto_approved = outcome == Some(TokenOutcome::Approved);
                 if !auto_approved {
-                    crate::rate_limit::REGISTER_PENDING.record(ip.as_str());
+                    crate::rate_limit::REGISTER_PENDING.record(ip);
                 }
                 let status_str = if auto_approved { "active" } else { "pending" };
                 info!(
@@ -755,7 +771,7 @@ pub async fn send(
                 if let Err(e) = sqlx::query(
                     "UPDATE systems SET name=?, ver=?, os=?, ip=?, arch=?, status='active', last_seen=CURRENT_TIMESTAMP,
                      cpu_usage=?, mem_used_mb=?, mem_total_mb=?, disk_used_gb=?, disk_total_gb=?, uptime_secs=?,
-                     agent_server_key=?, cmd_enabled=?, ps_enabled=?
+                     agent_server_key=?, cmd_enabled=?, ps_enabled=?, via_proxy_id=?
                      WHERE id=? AND tenant_id=?",
                 )
                 .bind(&payload.hostname)
@@ -772,6 +788,7 @@ pub async fn send(
                 .bind(&payload.server_key)
                 .bind(payload.cmd_enabled)
                 .bind(payload.ps_enabled)
+                .bind(via)
                 .bind(id)
                 .bind(tenant_id)
                 .execute(&mut *tx)
@@ -1125,8 +1142,9 @@ pub async fn send(
             _ => {
                 // Pending (or any other unrecognised status): update last_seen only.
                 if let Err(e) = sqlx::query(
-                    "UPDATE systems SET last_seen=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",
+                    "UPDATE systems SET last_seen=CURRENT_TIMESTAMP, via_proxy_id=? WHERE id=? AND tenant_id=?",
                 )
+                .bind(via)
                 .bind(id)
                 .bind(tenant_id)
                 .execute(&pool)
@@ -1171,6 +1189,17 @@ pub async fn receive_result(
     Extension(sync_tx): Extension<mpsc::Sender<()>>,
     Json(signed_req): Json<SignedResult>,
 ) -> impl IntoResponse {
+    receive_result_inner(pool, sync_tx, signed_req).await
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// receive_result_inner — /result itself, also reached through a proxy.
+// ─────────────────────────────────────────────────────────────────────────────
+pub(crate) async fn receive_result_inner(
+    pool: SqlitePool,
+    sync_tx: mpsc::Sender<()>,
+    signed_req: SignedResult,
+) -> axum::response::Response {
     // Parse typed payload from raw bytes — same pattern as /send
     let payload: ComplianceResult = match serde_json::from_str(signed_req.payload.get()) {
         Ok(p) => p,
@@ -1509,6 +1538,16 @@ pub async fn receive_fix_result(
     Extension(pool): Extension<SqlitePool>,
     Json(signed_req): Json<SignedResult>,
 ) -> impl IntoResponse {
+    receive_fix_result_inner(pool, signed_req).await
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// receive_fix_result_inner — /fix_result itself, also reached through a proxy.
+// ─────────────────────────────────────────────────────────────────────────────
+pub(crate) async fn receive_fix_result_inner(
+    pool: SqlitePool,
+    signed_req: SignedResult,
+) -> axum::response::Response {
     let payload: crate::fixes::FixResult = match serde_json::from_str(signed_req.payload.get()) {
         Ok(p) => p,
         Err(e) => {
