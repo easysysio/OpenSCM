@@ -39,4 +39,15 @@ ignore = [
     # would break the static musl builds.
     # Remove this when sqlx accepts libsqlite3-sys >= 0.39 (checked 2026-11-14).
     "RUSTSEC-2026-0459",
+
+    # curve25519-dalek 4.1.3 (via ed25519-dalek 2 and age → x25519-dalek):
+    # wrong scalar multiplication in the AVX-512 backend. In 4.0.0–4.1.3 that
+    # backend exists only when compiled with nightly; every build here is
+    # stable (rust-toolchain / release.sh), so the serial or AVX2 backend is
+    # used, which the advisory says are fine. x25519 (age) is unaffected in
+    # any case, and for ed25519 the worst case is a valid signature failing.
+    # The fix is 5.1, which needs ed25519-dalek 3 and age 0.13 — a planned
+    # migration, not a patch. Remove when on curve25519-dalek >= 5.1
+    # (checked 2026-12-05).
+    "RUSTSEC-2026-0620",
 ]

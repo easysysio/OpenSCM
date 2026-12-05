@@ -14,6 +14,10 @@ All notable changes to OpenSCM are documented here.
 ### Changed
 - **Internal: the agent's protocol code moved into a shared crate, `scmcommon`**, the first step toward scmproxy (docs/design/1.2.0-scmproxy.md). Message types, signing, send times and nonces, the per-server identity files and the trust rules for server replies now live there, so the agent and the coming proxy use one implementation. No change in behaviour: the agent sends the same messages and keeps the same files, and its tests moved with the code. `release.sh` now bumps the new crate's version too.
 
+### Security
+- **Dependency advisories.** `url` 2.5.9 (RUSTSEC-2026-0592, stack overflow on nested `blob:` URLs) and `cookie` 0.18.3 (RUSTSEC-2026-0594, repeated private-cookie nonces after fork); `pin-project-lite` 0.2.19 replaces a yanked release. RUSTSEC-2026-0620 (`curve25519-dalek` AVX-512 backend) is recorded as assessed in `.cargo/audit.toml`: that backend exists only in nightly builds of 4.1.3 and every OpenSCM build is stable; the move to `curve25519-dalek` 5.1 (with `ed25519-dalek` 3 and `age` 0.13) is planned separately.
+
+
 ---
 
 ## [1.1.6] - 2026-11-18
