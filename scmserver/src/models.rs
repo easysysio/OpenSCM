@@ -75,6 +75,10 @@ pub struct System {
     /// True when at least cpu_usage is present — used as a reliable Tera gate.
     #[serde(default)]
     pub has_telemetry: bool,
+    /// The proxy this system last checked in through (its name), or None
+    /// when it checks in directly (1.2.0, scmproxy).
+    #[serde(default)]
+    pub via_proxy: Option<String>,
 }
 
 

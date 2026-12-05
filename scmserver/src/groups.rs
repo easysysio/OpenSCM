@@ -157,6 +157,7 @@ pub async fn system_groups_add(
                 disk_total_gb: None,
                 uptime_secs: None,
                 has_telemetry: false,
+                via_proxy: None,
             })
             .collect(),
         Err(e) => {
@@ -476,6 +477,7 @@ pub async fn system_groups_edit(
                 disk_total_gb: None,
                 uptime_secs: None,
                 has_telemetry: false,
+                via_proxy: None,
             })
             .collect(),
         Err(e) => {

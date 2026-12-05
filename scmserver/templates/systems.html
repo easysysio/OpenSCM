@@ -66,6 +66,15 @@
                   <option value="online">Online</option>
                   <option value="offline">Offline</option>
                 </select>
+                {% if has_proxied %}
+                {# Direct / through scmproxy, from each row's data-via. #}
+                <label for="via-filter" class="sr-only">Connection</label>
+                <select id="via-filter" class="form-control form-control-sm d-inline-block w-auto mr-1" title="Connection">
+                  <option value="">Any connection</option>
+                  <option value="direct">Direct</option>
+                  <option value="proxy">Through a proxy</option>
+                </select>
+                {% endif %}
                 {% if has_upgradable and is_admin %}
                 {# Confirmed in the page's own window, not the browser's
                    confirm(): browsers may silently suppress those, which made
@@ -139,7 +148,7 @@
                   {% for system in systems %}
                   {% set os_lower = system.os | default(value="") | lower %}
 
-                  <tr class="{% if system.status == 'pending' %}table-warning{% endif %}" data-offline="{{ system.is_offline }}" data-state="{% if system.status == 'active' %}{% if system.is_offline %}offline{% else %}online{% endif %}{% else %}{{ system.status }}{% endif %}" data-system-id="{{ system.id }}">
+                  <tr class="{% if system.status == 'pending' %}table-warning{% endif %}" data-offline="{{ system.is_offline }}" data-state="{% if system.status == 'active' %}{% if system.is_offline %}offline{% else %}online{% endif %}{% else %}{{ system.status }}{% endif %}" data-via="{% if system.via_proxy %}proxy{% else %}direct{% endif %}" data-system-id="{{ system.id }}">
                     <td style="display:none;">{{ system.status }}</td>
                     <td class="text-center expand-toggle" style="cursor:pointer; user-select:none;" title="Show containers"></td>
                     <td class="text-center">
@@ -150,6 +159,9 @@
                       <strong>{{ system.name }}</strong>
                       {% if system.status == "pending" %}
                         <span class="badge badge-warning ml-1">New</span>
+                      {% endif %}
+                      {% if system.via_proxy %}
+                        <span class="badge badge-info ml-1" title="Checks in through the proxy {{ system.via_proxy }}"><i class="fas fa-random mr-1"></i>via {{ system.via_proxy }}</span>
                       {% endif %}
                       {% if system.has_telemetry %}
                       <div class="text-muted mt-1" style="font-size:0.75rem; white-space:nowrap;">
@@ -584,6 +596,13 @@
       if (!want) { return true; }
       return settings.aoData[dataIndex].nTr.getAttribute('data-state') === want;
     });
+    // Connection: Direct / Through a proxy, from each row's data-via.
+    $.fn.dataTable.ext.search.push(function (settings, data, dataIndex) {
+      if (settings.nTable.id !== 'systems_table') { return true; }
+      const want = $('#via-filter').val();
+      if (!want) { return true; }
+      return settings.aoData[dataIndex].nTr.getAttribute('data-via') === want;
+    });
 
     // 4. Checkbox / bulk toolbar logic
     // The ticked rows on every page of the table as filtered — not only the
@@ -612,7 +631,7 @@
       updateBulkToolbar();
     });
 
-    $('#state-filter').on('change', function () {
+    $('#state-filter, #via-filter').on('change', function () {
       // Clear the selection so no hidden system stays selected.
       $(table.rows().nodes()).find('.row-checkbox').prop('checked', false);
       $('#select-all').prop('checked', false);
@@ -622,6 +641,11 @@
     const startState = new URLSearchParams(window.location.search).get('show');
     if (startState === 'online' || startState === 'offline') {
       $('#state-filter').val(startState);
+      table.draw();
+    }
+    const startVia = new URLSearchParams(window.location.search).get('via');
+    if ((startVia === 'direct' || startVia === 'proxy') && $('#via-filter').length) {
+      $('#via-filter').val(startVia);
       table.draw();
     }
 

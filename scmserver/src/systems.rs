@@ -125,10 +125,13 @@ pub async fn systems(
                         ELSE 0
                     END AS is_offline,
                     s.cpu_usage, s.mem_used_mb, s.mem_total_mb,
-                    s.disk_used_gb, s.disk_total_gb, s.uptime_secs
+                    s.disk_used_gb, s.disk_total_gb, s.uptime_secs,
+                    CASE WHEN px.id IS NULL THEN NULL
+                         ELSE COALESCE(px.name, 'proxy ' || px.id) END AS via_proxy
                 FROM systems AS s
                 LEFT JOIN systems_in_groups AS sig ON s.id = sig.system_id
                 LEFT JOIN system_groups     AS sg  ON sig.group_id = sg.id
+                LEFT JOIN proxies           AS px  ON px.id = s.via_proxy_id AND px.tenant_id = s.tenant_id
                 WHERE s.status = ? AND s.tenant_id = ?
                 GROUP BY s.id
                 ORDER BY CASE WHEN s.status = 'pending' THEN 0 ELSE 1 END, s.name ASC"#
@@ -161,10 +164,13 @@ pub async fn systems(
                         ELSE 0
                     END AS is_offline,
                     s.cpu_usage, s.mem_used_mb, s.mem_total_mb,
-                    s.disk_used_gb, s.disk_total_gb, s.uptime_secs
+                    s.disk_used_gb, s.disk_total_gb, s.uptime_secs,
+                    CASE WHEN px.id IS NULL THEN NULL
+                         ELSE COALESCE(px.name, 'proxy ' || px.id) END AS via_proxy
                 FROM systems AS s
                 LEFT JOIN systems_in_groups AS sig ON s.id = sig.system_id
                 LEFT JOIN system_groups     AS sg  ON sig.group_id = sg.id
+                LEFT JOIN proxies           AS px  ON px.id = s.via_proxy_id AND px.tenant_id = s.tenant_id
                 WHERE s.tenant_id = ?
                 GROUP BY s.id
                 ORDER BY CASE WHEN s.status = 'pending' THEN 0 ELSE 1 END, s.name ASC"#
@@ -243,6 +249,7 @@ pub async fn systems(
                 disk_total_gb:    row.try_get("disk_total_gb").ok(),
                 uptime_secs:      row.try_get("uptime_secs").ok(),
                 has_telemetry:    row.try_get::<Option<f32>, _>("cpu_usage").ok().flatten().is_some(),
+                via_proxy:        row.try_get::<Option<String>, _>("via_proxy").ok().flatten(),
             }
         })
         .collect();
@@ -334,6 +341,7 @@ pub async fn systems(
 
     context.insert("systems", &systems);
     context.insert("has_upgradable", &has_upgradable);
+    context.insert("has_proxied", &systems.iter().any(|s| s.via_proxy.is_some()));
     context.insert("upgrade_all_count", &upgrade_all_count);
     context.insert("upgrade_all_offline", &upgrade_all_offline);
     context.insert("containers_by_system_json", &containers_by_system_json);
@@ -477,6 +485,7 @@ pub async fn systems_edit(
         disk_total_gb: None,
         uptime_secs: None,
         has_telemetry: false,
+        via_proxy: None,
     };
 
     // Edit form's group picker shows manual groups only. Auto-group
@@ -741,6 +750,7 @@ pub async fn systems_pending(
             disk_total_gb: None,
             uptime_secs: None,
             has_telemetry: false,
+            via_proxy: None,
         })
         .collect();
 

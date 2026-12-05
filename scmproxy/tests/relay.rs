@@ -240,7 +240,7 @@ async fn the_proxy_refuses_agents_outside_allowed_agents_and_before_it_is_enroll
     let (cfg, _, purl) = proxy(&pool, &url, "unenrolled", false, false, "").await;
     let (status, _) = post(&agent_http(), &format!("{purl}/send"), &checkin_body(&agent("unenrolled"), 0)).await;
     assert_eq!(status, 503, "no proxy ID yet");
-    let (status, _) = post(&agent_http(), &format!("{purl}/agents/x"), "{}").await;
+    let (status, _) = post(&agent_http(), &format!("{purl}/proxy/relay"), "{}").await;
     assert_eq!(status, 404, "only the agent endpoints are served");
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM systems").fetch_one(&pool).await.unwrap();
     assert_eq!(n, 0);
