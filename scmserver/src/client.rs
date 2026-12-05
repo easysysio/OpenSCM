@@ -46,7 +46,7 @@ pub const UPGRADE_MAX_ATTEMPTS: i64 = 24;
 // Helper: reject
 // An unsigned JSON error. The agent logs `error`, so it says what to fix.
 // ─────────────────────────────────────────────────────────────────────────────
-fn reject(status: StatusCode, msg: &str) -> axum::response::Response {
+pub(crate) fn reject(status: StatusCode, msg: &str) -> axum::response::Response {
     (status, Json(serde_json::json!({"error": msg}))).into_response()
 }
 
@@ -72,7 +72,7 @@ fn check_protocol(protocol: Option<i64>) -> Result<(), axum::response::Response>
 // ─────────────────────────────────────────────────────────────────────────────
 // The Err is the finished reply, returned at once: boxing it gains nothing.
 #[allow(clippy::result_large_err)]
-fn within_clock_window(sent_at_ms: Option<i64>) -> Result<i64, axum::response::Response> {
+pub(crate) fn within_clock_window(sent_at_ms: Option<i64>) -> Result<i64, axum::response::Response> {
     let ts = sent_at_ms.ok_or_else(|| reject(StatusCode::BAD_REQUEST, "Protocol 1 requires sent_at_ms"))?;
     let now = jiff::Timestamp::now().as_millisecond();
     if (ts - now).abs() > MAX_CLOCK_SKEW_MS {
@@ -95,9 +95,12 @@ fn within_clock_window(sent_at_ms: Option<i64>) -> Result<i64, axum::response::R
 //   • Protocol 1: within 5 minutes of the server's clock, and newer than the
 //     last request accepted from the system. The comparison and the record
 //     are one UPDATE, so two copies of a request cannot both get through.
+// `table` says where the sender lives: systems (agents) or proxies (scmproxy);
+// both carry last_request_ts and agent_protocol.
 // ─────────────────────────────────────────────────────────────────────────────
-async fn claim_request(
+pub(crate) async fn claim_request(
     pool: &SqlitePool,
+    table: Table,
     tenant_id: &str,
     system_id: i64,
     known_protocol: Option<i64>,
@@ -113,13 +116,15 @@ async fn claim_request(
         return Ok(());
     };
     let ts = within_clock_window(sent_at_ms)?;
-    let claimed = sqlx::query(
-        "UPDATE systems
+    let sql = format!(
+        "UPDATE {}
             SET last_request_ts = ?,
                 agent_protocol = MAX(COALESCE(agent_protocol, 0), ?)
           WHERE id = ? AND tenant_id = ?
             AND (last_request_ts IS NULL OR last_request_ts < ?)",
-    )
+        table.name(),
+    );
+    let claimed = sqlx::query(&sql)
     .bind(ts).bind(p).bind(system_id).bind(tenant_id).bind(ts)
     .execute(pool)
     .await
@@ -132,6 +137,15 @@ async fn claim_request(
         return Err(reject(StatusCode::UNAUTHORIZED, "Request is not newer than the last one accepted from this agent"));
     }
     Ok(())
+}
+
+// Where a signed request's sender lives, for claim_request.
+#[derive(Clone, Copy)]
+pub(crate) enum Table { Systems, Proxies }
+impl Table {
+    fn name(self) -> &'static str {
+        match self { Table::Systems => "systems", Table::Proxies => "proxies" }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -244,7 +258,7 @@ pub async fn sign_response_for(
 // Helper: decode_public_key
 // Decodes a base64-encoded Ed25519 verifying key.
 // ─────────────────────────────────────────────────────────────────────────────
-fn decode_public_key(base64_key: &str) -> Result<VerifyingKey, String> {
+pub(crate) fn decode_public_key(base64_key: &str) -> Result<VerifyingKey, String> {
     let bytes = general_purpose::STANDARD
         .decode(base64_key)
         .map_err(|e| format!("Invalid base64 in public key: {}", e))?;
@@ -282,7 +296,7 @@ fn decode_signature(base64_sig: &str) -> Result<Signature, String> {
 // matching what the client signed regardless of field-name version (tenant_id
 // vs organization).
 // ─────────────────────────────────────────────────────────────────────────────
-fn verify_signature(
+pub(crate) fn verify_signature(
     raw_payload: &RawValue,
     signature_b64: &str,
     public_key_b64: &str,
@@ -379,6 +393,11 @@ pub async fn send(
         }
     };
 
+    // scmproxy checks in on its own endpoint, never as an agent. Checked
+    // before the version, so a proxy sent here is told where to go.
+    if payload.role.is_some() {
+        return reject(StatusCode::BAD_REQUEST, "This endpoint is for agents; scmproxy checks in at /proxy/send");
+    }
     if let Err(resp) = check_protocol(payload.protocol) {
         return resp;
     }
@@ -712,7 +731,7 @@ pub async fn send(
                 .into_response();
         }
         debug!("Signature verified for Agent ID {}.", id);
-        if let Err(resp) = claim_request(&pool, tenant_id, id, auth.agent_protocol, payload.protocol, payload.sent_at_ms).await {
+        if let Err(resp) = claim_request(&pool, Table::Systems, tenant_id, id, auth.agent_protocol, payload.protocol, payload.sent_at_ms).await {
             return resp;
         }
 
@@ -1276,7 +1295,7 @@ pub async fn receive_result(
         return resp;
     }
     if let Err(resp) = claim_request(
-        &pool, tenant_id, payload.client_id, auth_check.agent_protocol, payload.protocol, payload.sent_at_ms,
+        &pool, Table::Systems, tenant_id, payload.client_id, auth_check.agent_protocol, payload.protocol, payload.sent_at_ms,
     ).await {
         return resp;
     }
@@ -1526,7 +1545,7 @@ pub async fn receive_fix_result(
         return resp;
     }
     if let Err(resp) = claim_request(
-        &pool, tenant_id, payload.client_id, auth_check.agent_protocol, payload.protocol, payload.sent_at_ms,
+        &pool, Table::Systems, tenant_id, payload.client_id, auth_check.agent_protocol, payload.protocol, payload.sent_at_ms,
     ).await {
         return resp;
     }

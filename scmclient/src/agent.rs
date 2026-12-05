@@ -547,6 +547,7 @@ async fn post_heartbeat(
         protocol:     Some(PROTOCOL),
         nonce:        Some(nonce.to_string()),
         sent_at_ms:   Some(next_sent_at_ms()),
+        role:         None,
         cmd_enabled:  Some(config.client.cmd_enabled.unwrap_or(false)),
         ps_enabled:   Some(config.client.ps_enabled.unwrap_or(false)),
         cpu_usage:    sys.cpu_usage,

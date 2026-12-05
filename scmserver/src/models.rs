@@ -351,6 +351,10 @@ pub struct UnsignedPayload {
     /// than the last request accepted from the agent (protocol 1, D3).
     #[serde(default)]
     pub sent_at_ms: Option<i64>,
+    /// "proxy" from scmproxy (protocol 2, POST /proxy/send); absent from
+    /// agents. See docs/design/1.2.0-scmproxy.md, R2.
+    #[serde(default)]
+    pub role: Option<String>,
     /// Whether the agent's config allows CMD (shell) and PS (PowerShell)
     /// commands — and so fix scripts of that kind. None from agents before
     /// 1.1.0. See docs/design/1.1.0-remediation.md.

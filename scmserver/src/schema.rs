@@ -972,7 +972,7 @@ pub async fn seed_plan_limits(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 // a higher version was migrated by a newer OpenSCM, and this build refuses
 // to run on it rather than write to tables it does not understand.
 // ─────────────────────────────────────────────────────────────────────────────
-pub const SCHEMA_VERSION: i64 = 53;
+pub const SCHEMA_VERSION: i64 = 54;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: run_migrations
@@ -3229,6 +3229,43 @@ async fn run_migrations_on(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         }
         sqlx::query("UPDATE schema_info SET version = 53").execute(pool).await?;
         info!("Schema migration v52 → v53 complete.");
+    }
+
+    // v54: scmproxy (docs/design/1.2.0-scmproxy.md, R2/R6). Proxies are
+    // kept apart from `systems`: they are never checked, linked to policies,
+    // grouped or counted toward plan limits, and every query on `systems`
+    // stays as it is. Agents behind a proxy get systems.via_proxy_id
+    // (set from 1.2.0's relay; NULL for an agent checking in directly).
+    if version < 54 {
+        info!("Running schema migration v53 → v54 (scmproxy)...");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS proxies (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id        VARCHAR(191) NOT NULL DEFAULT 'default',
+                key              TEXT NOT NULL,
+                name             TEXT,
+                ver              TEXT,
+                ip               TEXT,
+                os               TEXT,
+                arch             TEXT,
+                status           VARCHAR(32) NOT NULL DEFAULT 'pending',
+                agent_protocol   INTEGER,
+                last_request_ts  INTEGER,
+                agent_server_key TEXT,
+                created_date     DATETIME DEFAULT CURRENT_TIMESTAMP,
+                last_seen        DATETIME DEFAULT CURRENT_TIMESTAMP,
+                approved_by      TEXT,
+                approved_at      DATETIME,
+                UNIQUE (tenant_id, key),
+                FOREIGN KEY (tenant_id) REFERENCES tenants (id) ON DELETE CASCADE
+            )",
+        ).execute(pool).await?;
+        if table_exists(pool, "systems").await && !column_exists(pool, "systems", "via_proxy_id").await {
+            sqlx::query("ALTER TABLE systems ADD COLUMN via_proxy_id INTEGER")
+                .execute(pool).await?;
+        }
+        sqlx::query("UPDATE schema_info SET version = 54").execute(pool).await?;
+        info!("Schema migration v53 → v54 complete.");
     }
 
     Ok(())

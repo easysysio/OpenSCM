@@ -20,6 +20,7 @@ pub mod alerts_admin;
 pub mod audit;
 pub mod client;
 pub mod dashboard;
+pub mod proxy;
 pub mod systems;
 pub mod groups;
 pub mod auto_groups;
@@ -498,6 +499,9 @@ pub fn create_core_router(state: AppState, cookie_key: axum_extra::extract::cook
         .route("/systems/delete/{id}", post(systems::systems_delete))
         .route("/systems/edit/{id}", get(systems::systems_edit).post(systems::systems_edit_save))
         .route("/systems/pending", get(systems::systems_pending))
+        .route("/systems/proxies", get(proxy::proxies_page))
+        .route("/systems/proxies/approve/{id}", post(proxy::proxies_approve))
+        .route("/systems/proxies/delete/{id}", post(proxy::proxies_delete))
         .route("/systems/tokens", get(enrollment::tokens_page))
         .route("/systems/tokens/create", post(enrollment::tokens_create))
         .route("/systems/tokens/toggle/{id}", post(enrollment::tokens_toggle))
@@ -584,6 +588,7 @@ pub fn create_core_router(state: AppState, cookie_key: axum_extra::extract::cook
         .route("/api-tokens/revoke/{id}", post(api_tokens::tokens_revoke))
         .merge(api::router())
         .route("/send", post(client::send))
+        .route("/proxy/send", post(proxy::send))
         .route("/result", post(client::receive_result))
         .route("/fix_result", post(client::receive_fix_result))
         .route("/{*path}", get(|axum::extract::Path(path): axum::extract::Path<String>,

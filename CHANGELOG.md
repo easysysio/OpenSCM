@@ -6,6 +6,9 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+### Added
+- **Proxies (groundwork for scmproxy, 1.2.0).** The server now accepts scmproxy check-ins at `POST /proxy/send` (agent protocol 2, `role: "proxy"`, signed, with the same nonce, send-time and replay checks as agents) and lists proxies under **Systems → Proxies**. A proxy always enrolls as pending — an enrollment token does not approve it — and only an Admin approves or deletes one (audited as `proxy.enroll`, `proxy.approve`, `proxy.delete`). Proxies have their own table and are never systems: they are not grouped, linked to policies, counted in compliance or toward plan limits. Agents are unaffected; `/send` refuses a proxy and points it to `/proxy/send`. Schema v54 adds the `proxies` table and `systems.via_proxy_id`. The scmproxy program itself and the relay follow (docs/design/1.2.0-scmproxy.md).
+
 ### Changed
 - **Internal: the agent's protocol code moved into a shared crate, `scmcommon`**, the first step toward scmproxy (docs/design/1.2.0-scmproxy.md). Message types, signing, send times and nonces, the per-server identity files and the trust rules for server replies now live there, so the agent and the coming proxy use one implementation. No change in behaviour: the agent sends the same messages and keeps the same files, and its tests moved with the code. `release.sh` now bumps the new crate's version too.
 

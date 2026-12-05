@@ -96,6 +96,9 @@ pub struct UnsignedPayload {
     /// Send time in ms since the epoch, never going backwards (next_sent_at_ms).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_at_ms: Option<i64>,
+    /// "proxy" when scmproxy checks in (protocol 2); never sent by the agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     /// This agent's cmd_enabled / ps_enabled, so the server knows which fix
     /// scripts it may offer (1.1.0, docs/design/1.1.0-remediation.md). The
     /// agent still checks its own config before running any fix.

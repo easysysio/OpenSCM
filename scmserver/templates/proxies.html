@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="content-wrapper">
+  <section class="content-header">
+    <div class="container-fluid">
+      <div class="row mb-2">
+        <div class="col-sm-6">
+          <h1><i class="fas fa-network-wired mr-2 text-primary"></i>Proxies</h1>
+        </div>
+        <div class="col-sm-6">
+          <ol class="breadcrumb float-sm-right">
+            <li class="breadcrumb-item"><a href="/">Home</a></li>
+            <li class="breadcrumb-item"><a href="/systems">Systems</a></li>
+            <li class="breadcrumb-item active">Proxies</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="content">
+    <div class="container-fluid">
+
+      {% if error_message %}
+      <div class="alert alert-danger alert-dismissible shadow-sm">
+        <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+        <h5><i class="icon fas fa-ban"></i> Error</h5>{{ error_message }}
+      </div>
+      {% endif %}
+
+      <div class="row">
+        <div class="col-lg-9">
+          <div class="card card-outline card-secondary shadow-sm">
+            <div class="card-header">
+              <h3 class="card-title">scmproxy instances</h3>
+              <div class="card-tools">
+                <button type="button" class="btn btn-tool" onclick="window.location.reload();" title="Refresh List">
+                  <i class="fas fa-sync-alt"></i>
+                </button>
+              </div>
+            </div>
+            <div class="card-body p-0 table-responsive">
+              <table class="table table-striped table-hover mb-0" id="proxies-table">
+                <thead>
+                  <tr>
+                    <th>Name</th><th>Address</th><th>Version</th><th>Status</th>
+                    <th class="text-center">Agents</th><th>Last seen</th>
+                    {% if is_admin %}<th class="text-right">Actions</th>{% endif %}
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for p in proxies %}
+                  <tr data-proxy-id="{{ p.id }}">
+                    <td class="text-nowrap"><strong>{{ p.name | default(value="—") }}</strong>{% if p.os %}<br><small class="text-muted">{{ p.os }}</small>{% endif %}</td>
+                    <td>{{ p.ip | default(value="—") }}</td>
+                    <td>{{ p.ver | default(value="—") }}</td>
+                    <td>
+                      {% if p.status == "pending" %}<span class="badge badge-warning">Pending approval</span>
+                      {% elif p.is_offline %}<span class="badge badge-secondary">Offline</span>
+                      {% else %}<span class="badge badge-success">Online</span>{% endif %}
+                    </td>
+                    <td class="text-center">{{ p.agents }}</td>
+                    <td>{% if p.last_seen %}<span class="datetime" data-utc="{{ p.last_seen }}">{{ p.last_seen }}</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                    {% if is_admin %}
+                    <td class="text-right text-nowrap">
+                      {% if p.status == "pending" %}
+                      <a href="#" class="btn btn-sm btn-success"
+                         onclick="postTo('/systems/proxies/approve/{{ p.id }}', 'Approve this proxy? Agents in its network will be able to reach the server through it.'); return false;"
+                         title="Approve"><i class="fas fa-check mr-1"></i> Approve</a>
+                      {% endif %}
+                      <a href="#" class="btn btn-sm btn-outline-danger ml-1"
+                         onclick="postTo('/systems/proxies/delete/{{ p.id }}', 'Delete this proxy? Any agents behind it go offline until they reach the server another way.'); return false;"
+                         title="Delete"><i class="fas fa-trash"></i></a>
+                    </td>
+                    {% endif %}
+                  </tr>
+                  {% endfor %}
+                  {% if not proxies %}
+                  <tr><td colspan="{% if is_admin %}7{% else %}6{% endif %}" class="text-center text-muted p-4">
+                    No proxies yet. Install scmproxy at the edge of a network zone and it appears here, pending approval.
+                  </td></tr>
+                  {% endif %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-3">
+          <div class="card card-outline card-info shadow-sm">
+            <div class="card-body" style="font-size: 0.85rem;">
+              <p class="mb-1"><i class="fas fa-route mr-1 text-info"></i><strong>What a proxy does</strong></p>
+              <p class="mb-2">scmproxy sits at the edge of a network zone that cannot reach this server. Agents inside
+                check in to the proxy, and it carries their traffic here over one outbound connection.</p>
+              <p class="mb-1"><i class="fas fa-user-shield mr-1 text-info"></i><strong>Approval</strong></p>
+              <p class="mb-0">A new proxy always waits for an Admin's approval; enrollment tokens do not approve
+                proxies. A proxy is not a checked system: it is not in groups, policies or compliance figures.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
