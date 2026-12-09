@@ -20,6 +20,7 @@ All notable changes to OpenSCM are documented here.
 ### Security
 - **Dependency advisories.** `url` 2.5.9 (RUSTSEC-2026-0592, stack overflow on nested `blob:` URLs) and `cookie` 0.18.3 (RUSTSEC-2026-0594, repeated private-cookie nonces after fork); `pin-project-lite` 0.2.19 replaces a yanked release. RUSTSEC-2026-0620 (`curve25519-dalek` AVX-512 backend) is recorded as assessed in `.cargo/audit.toml`: that backend exists only in nightly builds of 4.1.3 and every OpenSCM build is stable; the move to `curve25519-dalek` 5.1 (with `ed25519-dalek` 3 and `age` 0.13) is planned separately.
 - **serde_json 1.0.157** (RUSTSEC-2026-0650, -0649). Parsing deeply nested JSON from untrusted input could overflow the stack, and a `RawValue` taken from a map skipped JSON validation; the server, agent and scmproxy all parse JSON from the network, and the relay relies on `RawValue`. The minimum version is now 1.0.157 in every `Cargo.toml`.
+- `serde`, `serde_core` and `serde_derive` 1.0.230 replace 1.0.229, which was yanked.
 
 
 ---
