@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [client, server]
+        app: [client, server, proxy]
         target:
           - x86_64-unknown-linux-musl
           - aarch64-unknown-linux-musl
@@ -45,6 +45,23 @@ jobs:
           - app: server
             target: loongarch64-unknown-linux-musl
           - app: server
+            target: universal2-apple-darwin
+          # Proxy: Linux x86_64 and ARM64 only (deb + rpm + archlinux)
+          - app: proxy
+            target: arm-unknown-linux-musleabihf
+          - app: proxy
+            target: riscv64gc-unknown-linux-musl
+          - app: proxy
+            target: powerpc64le-unknown-linux-musl
+          - app: proxy
+            target: s390x-unknown-linux-gnu
+          - app: proxy
+            target: i686-unknown-linux-musl
+          - app: proxy
+            target: loongarch64-unknown-linux-musl
+          - app: proxy
+            target: x86_64-pc-windows-gnu
+          - app: proxy
             target: universal2-apple-darwin
 
     steps:
@@ -124,7 +141,7 @@ jobs:
           export VERSION=$(grep -m1 '^version =' scm${{ matrix.app }}/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
           export RELEASE=${{ github.run_number }}
           # Server: deb + rpm only.
-          # Client: deb + rpm + archlinux — except targets with no Arch Linux support:
+          # Client and proxy: deb + rpm + archlinux — except targets with no Arch Linux support:
           #   s390x (no Arch port), i686 (Arch dropped 32-bit), armel (outside Arch ARM scope)
           if [[ "${{ matrix.app }}" == "server" ]]; then
             PACKAGERS="deb rpm"

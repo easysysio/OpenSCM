@@ -1,0 +1,31 @@
+# OpenSCM Proxy — relays the agents of a network zone to the OpenSCM server.
+# Guide: https://openscm.io/guide/proxies/
+#
+# 1. Put the proxy's config next to this file as scmproxy.config:
+#      [server]
+#      url          = "https://your-openscm-server"
+#      organization = "default"
+# 2. docker compose up -d
+# 3. Approve the proxy in the dashboard: Systems -> Proxies (Admin).
+# 4. Point agents at https://<this-host>:8443. The certificate fingerprint
+#    they can pin is in `docker compose logs scmproxy`.
+#
+# The state volume holds the proxy's identity and certificate: keep it, or
+# the proxy enrolls again and agents that pinned its certificate refuse it.
+# The self-signed certificate names the container's host name and addresses,
+# not the Docker host's: add the names agents use under [listen] names, or
+# have them pin the fingerprint.
+
+services:
+  scmproxy:
+    image: openscm/scmproxy:latest
+    container_name: scmproxy
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./scmproxy.config:/etc/openscm/scmproxy.config:ro
+      - scmproxy_state:/var/lib/openscm/scmproxy
+
+volumes:
+  scmproxy_state:

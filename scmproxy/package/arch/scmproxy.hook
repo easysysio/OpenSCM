@@ -1,0 +1,9 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = scmproxy
+
+[Action]
+Description = Reloading systemd and restarting the OpenSCM proxy if it is running...
+When = PostTransaction
+Exec = /bin/sh -c 'systemctl daemon-reload; systemctl try-restart scmproxy.service'

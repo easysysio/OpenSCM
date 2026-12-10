@@ -1,0 +1,75 @@
+name: "scmproxy"
+arch: "${ARCH}"
+platform: "linux"
+version: "${VERSION}"
+release: "${RELEASE}"
+section: "default"
+priority: "optional"
+maintainer: "Yariv Hakim <yariv@openscm.io>"
+description: "OpenSCM Proxy - Relays the agents of a network zone to the OpenSCM server"
+vendor: "OpenSCM"
+homepage: "https://openscm.io"
+license: "Apache-2.0"
+
+contents:
+  # Binary - staged by the GitHub Action
+  - src: "build/bin/scmproxy"
+    dst: "/usr/bin/scmproxy"
+    file_info:
+      mode: 0755
+
+  # Systemd service
+  - src: "scmproxy/package/linux/scmproxy.service"
+    dst: "/lib/systemd/system/scmproxy.service"
+    file_info:
+      mode: 0644
+
+  # Example config — kept on upgrade once edited. Holds no secret (a proxy
+  # has no enrollment token; an Admin approves it), so it is world-readable.
+  - src: "scmproxy/package/scmproxy.config"
+    dst: "/etc/openscm/scmproxy.config"
+    type: config|noreplace
+    file_info:
+      mode: 0644
+
+  - dst: "/etc/openscm"
+    type: dir
+    file_info:
+      mode: 0755
+  - dst: "/var/log/openscm"
+    type: dir
+    file_info:
+      mode: 0755
+  # The state folder itself (owned by the scmproxy account) is made by the
+  # post-install script, after the account exists.
+
+overrides:
+  archlinux:
+    contents:
+      - src: "build/bin/scmproxy"
+        dst: "/usr/bin/scmproxy"
+        file_info:
+          mode: 0755
+      - src: "scmproxy/package/linux/scmproxy.service"
+        dst: "/usr/lib/systemd/system/scmproxy.service"
+        file_info:
+          mode: 0644
+      - src: "scmproxy/package/scmproxy.config"
+        dst: "/etc/openscm/scmproxy.config"
+        type: config|noreplace
+        file_info:
+          mode: 0644
+      - src: "scmproxy/package/arch/scmproxy.hook"
+        dst: "/usr/share/libalpm/hooks/scmproxy.hook"
+        file_info:
+          mode: 0644
+
+    scripts:
+      postinstall: "scmproxy/package/arch/postinst"
+      preremove:   "scmproxy/package/arch/prerm"
+      postremove:  "scmproxy/package/arch/postrm"
+
+scripts:
+  postinstall: "scmproxy/package/linux/postinst"
+  preremove: "scmproxy/package/linux/prerm"
+  postremove: "scmproxy/package/linux/postrm"

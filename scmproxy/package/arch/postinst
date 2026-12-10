@@ -1,0 +1,32 @@
+#!/bin/sh
+# scmproxy Arch Linux post-install / post-upgrade (via nfpm). nfpm runs this
+# for both, so it cannot tell them apart: it enables the service and restarts
+# it only if it is already running. A fresh proxy stays stopped until its
+# server URL is set.
+
+APP_NAME="scmproxy"
+STATE_DIR="/var/lib/openscm/scmproxy"
+LOG_DIR="/var/log/openscm"
+
+if ! id -u scmproxy >/dev/null 2>&1; then
+    useradd --system --no-create-home --home-dir "$STATE_DIR" \
+            --shell /usr/bin/nologin scmproxy
+fi
+
+mkdir -p /var/lib/openscm "$STATE_DIR" "$LOG_DIR"
+chown scmproxy:scmproxy "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+chmod 755 "$LOG_DIR"
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null 2>&1 || true
+    systemctl enable      "$APP_NAME.service" >/dev/null 2>&1 || true
+    systemctl try-restart "$APP_NAME.service" >/dev/null 2>&1 || true
+fi
+
+if ! systemctl is-active --quiet "$APP_NAME.service" 2>/dev/null; then
+    echo "scmproxy: set url in /etc/openscm/scmproxy.config, then"
+    echo "          sudo systemctl start scmproxy"
+    echo "          and approve it under Systems -> Proxies."
+    echo "          Guide: https://openscm.io/guide/proxies/"
+fi

@@ -1,0 +1,27 @@
+#!/bin/sh
+# scmproxy post-remove (deb and rpm, via nfpm).
+#
+# A plain remove keeps the state folder, so a reinstall keeps the proxy's
+# identity and certificate (agents that pinned it keep working). A Debian
+# purge removes it, the account and the logs. The config is a conffile and
+# follows the package manager's own rules.
+
+STATE_DIR="/var/lib/openscm/scmproxy"
+LOG_DIR="/var/log/openscm"
+
+if [ "$1" = "purge" ]; then
+    rm -rf "$STATE_DIR"
+    rm -f "$LOG_DIR/scmproxy.log" "$LOG_DIR/scmproxy_error.log"
+    rmdir /var/lib/openscm 2>/dev/null || true
+    if id -u scmproxy >/dev/null 2>&1; then
+        userdel scmproxy >/dev/null 2>&1 || true
+    fi
+fi
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ] || [ "$1" = "0" ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+fi
+
+exit 0

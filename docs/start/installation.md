@@ -297,6 +297,24 @@ below — the one-line installer does those steps for you.
 
 ---
 
+## Proxy Installation
+
+Agents in a network zone that cannot reach the server can report through a
+proxy at the edge of that zone (from 1.2.0, Linux x86_64 and ARM64). <!-- version-pin -->
+Install
+the `scmproxy` package there — see [Downloads](downloads.md#proxy-scmproxy):
+
+```bash
+sudo dpkg -i scmproxy_1.1.6-1_amd64.deb
+```
+
+Then set `url` in `/etc/openscm/scmproxy.config`, start it with
+`sudo systemctl start scmproxy`, and approve it under **Systems → Proxies**.
+[Proxies](../guide/proxies.md) covers the settings, the certificate agents
+pin, and moving agents behind it.
+
+---
+
 ## Post-Installation Setup
 
 !!! info "Using the one-line installer?"

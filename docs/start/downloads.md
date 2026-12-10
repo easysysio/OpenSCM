@@ -151,6 +151,55 @@ package for the machine it runs on.
 
 ---
 
+## Proxy (`scmproxy`)
+
+The proxy relays the agents of a network zone that cannot reach the server
+directly: install it at the zone's edge and point those agents at it. Linux
+only. See [Proxies](../guide/proxies.md) for setting it up.
+
+=== "Debian / Ubuntu"
+
+    | Architecture | Package |
+    | :--- | :--- |
+    | x86_64 (amd64) | [:material-download: scmproxy_1.1.6-1_amd64.deb](https://repo.openscm.io/stable/debian/pool/main/s/scmproxy/scmproxy_1.1.6-1_amd64.deb) |
+    | ARM64 (aarch64) | [:material-download: scmproxy_1.1.6-1_arm64.deb](https://repo.openscm.io/stable/debian/pool/main/s/scmproxy/scmproxy_1.1.6-1_arm64.deb) |
+
+    ```bash
+    sudo dpkg -i scmproxy_1.1.6-1_amd64.deb
+    ```
+
+=== "RedHat / Fedora / openSUSE"
+
+    | Architecture | Package |
+    | :--- | :--- |
+    | x86_64 | [:material-download: scmproxy-1.1.6-1.x86_64.rpm](https://repo.openscm.io/stable/redhat/scmproxy-1.1.6-1.x86_64.rpm) |
+    | ARM64 (aarch64) | [:material-download: scmproxy-1.1.6-1.aarch64.rpm](https://repo.openscm.io/stable/redhat/scmproxy-1.1.6-1.aarch64.rpm) |
+
+    ```bash
+    sudo rpm -i scmproxy-1.1.6-1.x86_64.rpm
+    ```
+
+=== "Arch Linux"
+
+    | Architecture | Package |
+    | :--- | :--- |
+    | x86_64 | [:material-download: scmproxy-1.1.6-1-x86_64.pkg.tar.zst](https://repo.openscm.io/stable/arch/scmproxy-1.1.6-1-x86_64.pkg.tar.zst) |
+    | ARM64 (aarch64) | [:material-download: scmproxy-1.1.6-1-aarch64.pkg.tar.zst](https://repo.openscm.io/stable/arch/scmproxy-1.1.6-1-aarch64.pkg.tar.zst) |
+
+    ```bash
+    sudo pacman -U https://repo.openscm.io/stable/arch/scmproxy-1.1.6-1-x86_64.pkg.tar.zst
+    ```
+
+=== "Docker"
+
+    Multi-arch image (amd64, arm64): `openscm/scmproxy:1.1.6` or `openscm/scmproxy:latest`.
+
+    ```bash
+    docker pull openscm/scmproxy:1.1.6
+    ```
+
+---
+
 ## Verify Your Download
 
 We recommend verifying the integrity of your download using SHA-256:

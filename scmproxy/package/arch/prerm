@@ -1,0 +1,9 @@
+#!/bin/sh
+# scmproxy Arch Linux pre-remove (via nfpm).
+
+APP_NAME="scmproxy"
+
+if [ -d /run/systemd/system ]; then
+    systemctl stop    "$APP_NAME.service" >/dev/null 2>&1 || true
+    systemctl disable "$APP_NAME.service" >/dev/null 2>&1 || true
+fi

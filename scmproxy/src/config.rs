@@ -168,4 +168,21 @@ mod tests {
         let c = Config::parse("[server]\nurl = \"http://x\"\n[proxy]\nheartbeat_secs = 1\n").unwrap();
         assert_eq!(c.heartbeat_secs(), DEFAULT_HEARTBEAT_SECS, "below 5 s falls back to the default");
     }
+
+    // The example the packages install as /etc/openscm/scmproxy.config: as
+    // shipped it must stop the service with a clear error (no server URL),
+    // and with only the URL filled in it must load with every default.
+    #[test]
+    fn the_packaged_example_config_needs_only_a_url() {
+        let shipped = include_str!("../package/scmproxy.config");
+        let err = Config::parse(shipped).unwrap_err();
+        assert!(err.contains("server.url is required"), "{err}");
+        let filled = shipped.replacen("url          = \"\"", "url          = \"https://scm.example.com\"", 1);
+        assert_ne!(filled, shipped, "the example's url line changed; update this test");
+        let c = Config::parse(&filled).unwrap();
+        assert_eq!(c.base_url(), "https://scm.example.com");
+        assert_eq!(c.listen_address(), DEFAULT_LISTEN_ADDRESS);
+        assert_eq!(c.state_dir(), PathBuf::from(DEFAULT_STATE_DIR));
+        assert!(c.allowed_agents().is_empty());
+    }
 }

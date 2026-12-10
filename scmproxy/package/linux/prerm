@@ -1,0 +1,14 @@
+#!/bin/sh
+# scmproxy pre-remove (deb and rpm, via nfpm). Stops the service on removal,
+# not on upgrade.
+
+APP_NAME="scmproxy"
+
+if [ "$1" = "0" ] || [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl stop    "$APP_NAME.service" >/dev/null 2>&1 || true
+        systemctl disable "$APP_NAME.service" >/dev/null 2>&1 || true
+    fi
+fi
+
+exit 0

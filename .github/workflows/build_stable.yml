@@ -217,6 +217,85 @@ jobs:
           retention-days: 1
 
 
+  # ── LINUX PROXY ───────────────────────────────────────────────────────────
+  # x86_64 / aarch64  →  deb + rpm + archlinux. No agent bundle: the proxy
+  # caches the server's agent binaries on demand instead of embedding them.
+  build-linux-proxy:
+    name: Linux · proxy · ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Environment
+        run: |
+          # envsubst (gettext-base) ships on the GitHub runner image; only pay
+          # for apt when it is genuinely missing. The Azure Ubuntu mirror
+          # regularly stalls `apt-get update` for minutes before falling back.
+          command -v envsubst >/dev/null || {
+            sudo apt-get update && sudo apt-get install -y gettext-base
+          }
+          # Prebuilt nfpm for the same reason — `go install` rebuilt it from
+          # Go source on every job.
+          NFPM_VERSION=2.47.0
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin nfpm
+          # Prebuilt cargo-zigbuild. `cargo install` compiled it from source in
+          # every job that needs it — roughly 13 jobs per release once the
+          # 8-target client matrix is counted — for an identical binary each
+          # time. Pinned so a release is reproducible; bump deliberately.
+          CARGO_ZIGBUILD_VERSION=0.23.4
+          # The binary sits inside a versioned directory in the archive, so
+          # strip that component rather than extracting the whole tree.
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/rust-cross/cargo-zigbuild/releases/download/v${CARGO_ZIGBUILD_VERSION}/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz" \
+            | sudo tar -xJ -C /usr/local/bin --strip-components=1 \
+                  cargo-zigbuild-x86_64-unknown-linux-musl/cargo-zigbuild
+          cargo-zigbuild --version
+          rustup target add ${{ matrix.target }}
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        # Long enough to fall through a slow download server or two: the
+        # action tries the community mirrors in random order, retrying each
+        # before moving on, and 5 minutes ran out on the first bad one.
+        timeout-minutes: 20
+        with:
+          version: 0.16.0
+          cache-key: ${{ matrix.target }}
+
+      - name: Build Binary
+        run: |
+          mkdir -p dist build/bin
+          cargo zigbuild --release --locked --target ${{ matrix.target }} -p scmproxy
+          cp target/${{ matrix.target }}/release/scmproxy build/bin/
+
+      - name: Package
+        run: |
+          case "${{ matrix.target }}" in
+            x86_64-*)  ARCH=amd64  ;;
+            aarch64-*) ARCH=arm64  ;;
+          esac
+          export ARCH
+          export VERSION=$(grep -m1 '^version =' scmproxy/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          export RELEASE=1
+          for PKG in deb rpm archlinux; do
+            nfpm pkg --packager $PKG --config config/scmproxy.yaml --target dist/
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-proxy-${{ matrix.target }}
+          path: dist/*
+          retention-days: 1
+
+
   # ── WINDOWS CLIENT ────────────────────────────────────────────────────────
   build-windows-client:
     name: Windows · client · ${{ matrix.arch }}
@@ -738,6 +817,106 @@ jobs:
             openscm/scmserver:${VERSION}-arm64
 
 
+  # ── DOCKER, PROXY ─────────────────────────────────────────────────────────
+  # openscm/scmproxy, same version and tags as the server image.
+  build-docker-proxy:
+    name: Docker · proxy · ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+          - arch: arm64
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Build Tools
+        run: |
+          # Prebuilt cargo-zigbuild. `cargo install` compiled it from source in
+          # every job that needs it — roughly 13 jobs per release once the
+          # 8-target client matrix is counted — for an identical binary each
+          # time. Pinned so a release is reproducible; bump deliberately.
+          CARGO_ZIGBUILD_VERSION=0.23.4
+          # The binary sits inside a versioned directory in the archive, so
+          # strip that component rather than extracting the whole tree.
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/rust-cross/cargo-zigbuild/releases/download/v${CARGO_ZIGBUILD_VERSION}/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz" \
+            | sudo tar -xJ -C /usr/local/bin --strip-components=1 \
+                  cargo-zigbuild-x86_64-unknown-linux-musl/cargo-zigbuild
+          cargo-zigbuild --version
+          rustup target add ${{ matrix.target }}
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        # Long enough to fall through a slow download server or two: the
+        # action tries the community mirrors in random order, retrying each
+        # before moving on, and 5 minutes ran out on the first bad one.
+        timeout-minutes: 20
+        with:
+          version: 0.16.0
+          cache-key: ${{ matrix.target }}
+
+      - name: Build Proxy Binary
+        run: |
+          cargo zigbuild --release --locked --target ${{ matrix.target }} -p scmproxy
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build and Push Image
+        run: |
+          VERSION=$(grep -m1 '^version =' scmproxy/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          mkdir -p /tmp/docker-stage
+          cp target/${{ matrix.target }}/release/scmproxy /tmp/docker-stage/scmproxy
+          # The state folder the image runs as user 65532 in (see the Dockerfile).
+          mkdir -p /tmp/docker-stage/rootfs/var/lib/openscm/scmproxy
+
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            --build-arg VERSION=$VERSION \
+            --tag openscm/scmproxy:${VERSION}-${{ matrix.arch }} \
+            --push \
+            -f scmproxy/package/docker/Dockerfile \
+            /tmp/docker-stage
+
+
+  # ── DOCKER MANIFEST, PROXY (combine amd64 + arm64) ───────────────────────────────
+  docker-manifest-proxy:
+    name: Docker · proxy · Manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: build-docker-proxy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create and Push Multi-Arch Manifest
+        run: |
+          VERSION=$(grep -m1 '^version =' scmproxy/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          docker buildx imagetools create \
+            -t openscm/scmproxy:${VERSION} \
+            -t openscm/scmproxy:latest \
+            openscm/scmproxy:${VERSION}-amd64 \
+            openscm/scmproxy:${VERSION}-arm64
+
+
   # ── DRAFT RELEASE ─────────────────────────────────────────────────────────
   publish:
     name: Create Draft Release
@@ -746,11 +925,13 @@ jobs:
     needs:
       - build-linux-client
       - build-linux-server
+      - build-linux-proxy
       - build-windows-client
       - build-windows-server
       - build-macos-client
       - build-freebsd-client
       - docker-manifest
+      - docker-manifest-proxy
     permissions:
       contents: write
     steps:

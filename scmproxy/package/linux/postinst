@@ -1,0 +1,64 @@
+#!/bin/sh
+# scmproxy post-install / post-upgrade (deb and rpm, via nfpm).
+#
+# $1 by package manager:
+#   Debian/Ubuntu : "configure" (install and upgrade alike; $2 is the old
+#                   version on upgrade, empty on a fresh install)
+#   RPM (dnf/yum) : "1" (install) or "2" (upgrade)
+
+APP_NAME="scmproxy"
+CONFIG="/etc/openscm/scmproxy.config"
+STATE_DIR="/var/lib/openscm/scmproxy"
+LOG_DIR="/var/log/openscm"
+
+# 1. A dedicated account: no login shell, no home, no sudo.
+if ! id -u scmproxy >/dev/null 2>&1; then
+    useradd --system --no-create-home --home-dir "$STATE_DIR" \
+            --shell /usr/sbin/nologin scmproxy 2>/dev/null \
+    || useradd --system --no-create-home --shell /bin/false scmproxy
+fi
+
+# 2. Folders. The state folder (identity, certificate, upgrade cache) is the
+#    only place the proxy writes, and only it may read it.
+mkdir -p /var/lib/openscm "$STATE_DIR" "$LOG_DIR"
+chown scmproxy:scmproxy "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+chmod 755 "$LOG_DIR"
+
+# 3. Fresh install or upgrade?
+UPGRADE=0
+if [ "$1" = "2" ]; then UPGRADE=1; fi
+if [ "$1" = "configure" ] && [ -n "$2" ]; then UPGRADE=1; fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null 2>&1 || true
+    systemctl enable "$APP_NAME.service" >/dev/null 2>&1 || true
+    if [ "$UPGRADE" = "1" ]; then
+        # Only if it was running: a proxy not yet configured stays stopped.
+        systemctl try-restart "$APP_NAME.service" >/dev/null 2>&1 || true
+    fi
+fi
+
+if [ "$UPGRADE" = "0" ]; then
+    echo "============================================================"
+    echo "       $APP_NAME INSTALLATION COMPLETE"
+    echo "============================================================"
+    echo ""
+    echo "  Config : $CONFIG"
+    echo "  State  : $STATE_DIR"
+    echo "  Logs   : $LOG_DIR/scmproxy.log"
+    echo ""
+    echo "  1. Set the server URL in the config:"
+    echo "       url = \"https://your-openscm-server\""
+    echo "  2. Start the proxy:"
+    echo "       sudo systemctl start $APP_NAME"
+    echo "  3. Approve it in the dashboard: Systems -> Proxies (Admin)."
+    echo "  4. Point agents at it (port 8443 by default):"
+    echo "       scmclient --url https://<this-host>:8443"
+    echo ""
+    echo "  The certificate fingerprint agents can pin is in the log."
+    echo "  Guide: https://openscm.io/guide/proxies/"
+    echo "============================================================"
+fi
+
+exit 0

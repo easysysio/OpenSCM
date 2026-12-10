@@ -186,6 +186,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 | `server.url` | `http://localhost:8000` | OpenSCM server URL |
 | `server.organization` | `default` | Organization identifier |
 | `server.enrollment_token` | _(none)_ | Optional golden token (`oscm_…`) that auto-approves this system at enrollment. See [Enrollment Tokens](../guide/systems.md#enrollment-tokens-auto-approval). Sent only at first registration. |
+| `server.pin_certificate` | _(none)_ | Also accept a certificate no public CA signed — needed to connect through a [proxy](../guide/proxies.md#trusting-the-proxys-certificate) with a self-signed certificate. A SHA-256 fingerprint accepts that certificate only; `"first-use"` pins the one seen first. Windows registry: `PinCertificate`. `scmclient --reset-proxy-cert` clears a first-use pin. From 1.2.0. |
 | `client.heartbeat` | `300` | Check-in interval in seconds |
 | `client.loglevel` | `info` | Log verbosity: `error`, `warn`, `info`, `debug` |
 | `client.cmd_enabled` | `false` | Allow CMD tests to run. When `false`, all CMD tests return `NA`. From 1.1.0 it also allows shell **fix scripts** (Linux, Unix, macOS). |

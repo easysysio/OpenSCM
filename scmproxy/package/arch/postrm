@@ -1,0 +1,8 @@
+#!/bin/sh
+# scmproxy Arch Linux post-remove (via nfpm). The state folder (identity,
+# certificate) is kept so a reinstall keeps the same proxy; remove
+# /var/lib/openscm/scmproxy by hand to start over.
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi

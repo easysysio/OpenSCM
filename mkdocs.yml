@@ -34,6 +34,7 @@ nav:
   - User Guide:
       - Overview: guide/index.md  # This is the file we just wrote
       - Systems & Groups: guide/systems.md
+      - Proxies: guide/proxies.md
       - Containers: guide/containers.md
       - Compliance Tests: guide/tests.md
       - Policies: guide/policies.md
