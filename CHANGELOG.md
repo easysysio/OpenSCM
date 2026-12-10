@@ -6,6 +6,10 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+---
+
+## [1.2.0] - 2026-12-10
+
 ### Added
 - **Proxies (groundwork for scmproxy, 1.2.0).** The server now accepts scmproxy check-ins at `POST /proxy/send` (agent protocol 2, `role: "proxy"`, signed, with the same nonce, send-time and replay checks as agents) and lists proxies under **Systems → Proxies**. A proxy always enrolls as pending — an enrollment token does not approve it — and only an Admin approves or deletes one (audited as `proxy.enroll`, `proxy.approve`, `proxy.delete`). Proxies have their own table and are never systems: they are not grouped, linked to policies, counted in compliance or toward plan limits. Agents are unaffected; `/send` refuses a proxy and points it to `/proxy/send`. Schema v54 adds the `proxies` table and `systems.via_proxy_id`. The scmproxy program and the relay are below (docs/design/1.2.0-scmproxy.md).
 - **The `scmproxy` program.** A new program that enrolls with the server and checks in on a heartbeat (default 60 s) at `/proxy/send`. It pins the server key from its first reply and refuses any later reply not signed by it, follows key rotations, registers again if deleted on the server, and logs when it is waiting for approval or active. It runs apart from any agent on the same host: its own config (`/etc/openscm/scmproxy.config`, or `--config`), state folder (`/var/lib/openscm/scmproxy`), identity and lock. `scmproxy --reset-server-key` forgets the pinned key after a server reinstall.
