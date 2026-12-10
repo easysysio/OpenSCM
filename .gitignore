@@ -16,6 +16,8 @@ target
 # Project specific files
 *.db
 *.config
+# ...except the example config shipped in the scmproxy package
+!scmproxy/package/scmproxy.config
 keys
 
 # RustRover
