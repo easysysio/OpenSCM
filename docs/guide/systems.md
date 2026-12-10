@@ -150,6 +150,22 @@ filtered, add `?show=online` or `?show=offline` to the address, for example
 The filter works together with the search box, and bulk actions apply to the
 filtered rows (see below). Changing the filter clears the current selection.
 
+### Systems Behind a Proxy
+
+A system whose agent last checked in through a [proxy](proxies.md) shows a blue
+**via *proxy name*** badge next to its name. Once any system uses a proxy, a
+**Connection** list appears beside the Online/Offline one:
+
+| Choice | Shows |
+| :--- | :--- |
+| **Any connection** | Every system |
+| **Direct** | Systems whose agent connects straight to the server |
+| **Through a proxy** | Systems whose agent last checked in through a proxy |
+
+Add `?via=proxy` or `?via=direct` to the address to open the page already
+filtered. A system that checks in directly again loses the badge. The proxies
+themselves are listed under **Systems → Proxies**, not in this table.
+
 ### Bulk Actions
 
 Select multiple systems using the checkboxes on the left of each row, then use
@@ -211,6 +227,12 @@ number disappears once every online agent is current. (The red number beside it 
     messages can be recorded and replayed, and agents older than 0.10.4 do not
     pin the server's key either. Upgrade them; the badge disappears at the
     first check-in from the new agent.
+
+!!! note "Agents behind a proxy"
+    An agent that checks in through a proxy downloads its upgrade from the
+    proxy, which fetches each file from the server once and caches it. The proxy
+    and the agent both check the SHA-256 before using it. See
+    [Agent upgrades through a proxy](proxies.md#agent-upgrades-through-a-proxy).
 
 !!! tip "Per-platform availability"
     The Upgrade button only appears when the server bundles a binary for that

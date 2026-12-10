@@ -12,6 +12,10 @@ you need to know.
 The foundation of OpenSCM. Learn how to approve newly discovered endpoints,
 organize them into logical groups, and manage group assignments.
 
+### :material-lan-connect: [Proxies](proxies.md)
+Reach systems in a DMZ, OT network or branch office that cannot connect to the
+server: install `scmproxy` at the edge of the zone and the agents report through it.
+
 ### :material-list-status: [Compliance Tests](tests.md)
 Define individual security checks — from simple file existence checks to
 complex registry and configuration audits across Linux and Windows systems.
@@ -38,6 +42,7 @@ Manage users, roles, and server settings including compliance thresholds and off
 New to OpenSCM? Follow this order to get your first compliance scan running:
 
 1. **Install the agent** — deploy `scmclient` on the systems you want to monitor
+   (agents that cannot reach the server report through a [proxy](proxies.md))
 2. **Approve systems** — go to [Systems](systems.md) and approve pending endpoints
 3. **Assign groups** — organize systems into logical [System Groups](systems.md)
 4. **Define tests** — create [Compliance Tests](tests.md) for what you want to check

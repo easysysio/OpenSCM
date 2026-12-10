@@ -6,6 +6,7 @@
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20|%20Windows%20|%20FreeBSD%20|%20macOS-lightgrey)
 ![Architectures](https://img.shields.io/badge/arch-x86__64%20|%20ARM64%20|%20ARMv6%2Fv7%20|%20i686%20|%20RISC--V%20|%20PowerPC64%20|%20s390x%20|%20LoongArch64-blue)
 [![Docker](https://img.shields.io/badge/docker-openscm%2Fscmserver-blue)](https://hub.docker.com/r/openscm/scmserver)
+[![Docker](https://img.shields.io/badge/docker-openscm%2Fscmproxy-blue)](https://hub.docker.com/r/openscm/scmproxy)
 
 A self-hosted, privacy-first security compliance platform built in Rust.
 
@@ -26,6 +27,7 @@ To check out docs, visit [openscm.io](https://openscm.io).
 - **Evidence-Grade Reports** — archive compliance results as formal audit evidence (PDF)
 - **Universal Platform Support** — Linux, Windows, FreeBSD and macOS on x86_64, ARM64 (including Windows on ARM), 32-bit ARM (ARMv6 and up, Raspberry Pi Zero included), i686, RISC-V, PowerPC64, s390x and LoongArch64
 - **Single Binary Deployment** — server ships with all assets embedded, no setup required
+- **Segmented Networks** — `scmproxy` relays agents in a DMZ, OT or branch network to the server through one firewall opening, and cannot forge or alter what they report
 - **Scheduled Scanning** — automate compliance scans on any schedule
 - **Role-Based Access Control** — Administrator, Editor, Runner, Viewer
 
@@ -33,21 +35,21 @@ To check out docs, visit [openscm.io](https://openscm.io).
 
 ## Supported Platforms
 
-| Platform | Architecture | Server | Client | Package Format |
-|:---|:---|:---:|:---:|:---|
-| Linux | x86_64 | ✅ | ✅ | deb, rpm, pkg.tar.zst |
-| Linux | ARM64 (aarch64) | ✅ | ✅ | deb, rpm, pkg.tar.zst |
-| Linux | 32-bit ARM, ARMv6 and up (armhf; Raspberry Pi Zero / 1 and newer) | ❌ | ✅ | deb, rpm, pkg.tar.zst |
-| Linux | i686 (32-bit x86) | ❌ | ✅ | deb, rpm |
-| Linux | RISC-V 64 | ❌ | ✅ | deb, rpm, pkg.tar.zst |
-| Linux | PowerPC64LE | ❌ | ✅ | deb, rpm, pkg.tar.zst |
-| Linux | s390x (IBM Z) | ❌ | ✅ | deb, rpm |
-| Linux | LoongArch64 | ❌ | ✅ | deb, rpm |
-| Windows | x86_64 | ✅ | ✅ | exe (NSIS) |
-| Windows | ARM64 (Windows on ARM) | ✅ | ✅ | exe (NSIS) |
-| macOS | Universal (ARM64 + x86_64) | ❌ | ✅ | pkg |
-| FreeBSD | x86_64 | ❌ | ✅ | pkg |
-| Docker | amd64, arm64 | ✅ | ❌ | image |
+| Platform | Architecture | Server | Client | Proxy | Package Format |
+|:---|:---|:---:|:---:|:---:|:---|
+| Linux | x86_64 | ✅ | ✅ | ✅ | deb, rpm, pkg.tar.zst |
+| Linux | ARM64 (aarch64) | ✅ | ✅ | ✅ | deb, rpm, pkg.tar.zst |
+| Linux | 32-bit ARM, ARMv6 and up (armhf; Raspberry Pi Zero / 1 and newer) | ❌ | ✅ | ❌ | deb, rpm, pkg.tar.zst |
+| Linux | i686 (32-bit x86) | ❌ | ✅ | ❌ | deb, rpm |
+| Linux | RISC-V 64 | ❌ | ✅ | ❌ | deb, rpm, pkg.tar.zst |
+| Linux | PowerPC64LE | ❌ | ✅ | ❌ | deb, rpm, pkg.tar.zst |
+| Linux | s390x (IBM Z) | ❌ | ✅ | ❌ | deb, rpm |
+| Linux | LoongArch64 | ❌ | ✅ | ❌ | deb, rpm |
+| Windows | x86_64 | ✅ | ✅ | ❌ | exe (NSIS) |
+| Windows | ARM64 (Windows on ARM) | ✅ | ✅ | ❌ | exe (NSIS) |
+| macOS | Universal (ARM64 + x86_64) | ❌ | ✅ | ❌ | pkg |
+| FreeBSD | x86_64 | ❌ | ✅ | ❌ | pkg |
+| Docker | amd64, arm64 | ✅ | ❌ | ✅ | image |
 
 ---
 
@@ -114,12 +116,41 @@ Then browse to the server and the first-run setup will create your admin
 account. Full instructions, including manual and air-gapped agent installs, are
 in the **[installation guide](https://openscm.io/start/installation/)**.
 
+### Proxy — for networks that can't reach the server
+
+Agents in a DMZ, OT network or branch office that have no route to the server
+can report through **`scmproxy`**, installed at the edge of that zone. Agents
+connect to the proxy, and only the proxy connects to the server. The proxy
+forwards each request unchanged, and the server still verifies every agent's
+own signature. It runs on Linux x86_64 and ARM64, from the same repositories:
+
+```bash
+sudo apt install scmproxy        # or: sudo yum install scmproxy
+```
+
+Set the server URL in `/etc/openscm/scmproxy.config`, start it with
+`sudo systemctl start scmproxy`, then approve it under **Systems → Proxies**.
+On each agent, point the URL at the proxy, pin the certificate fingerprint the
+proxy logs at start, and restart the agent:
+
+```toml
+# /etc/openscm/scmclient.config
+[server]
+url             = "https://proxy.example.com:8443"
+pin_certificate = "3A:F1:…:9C"
+```
+
+A container image is published as `openscm/scmproxy`. The full setup,
+certificate pinning and troubleshooting are in the
+**[proxy guide](https://openscm.io/guide/proxies/)**.
+
 ## ⚖️ Licensing
 
 | Component | License |
 | :--- | :--- |
 | **Server & Dashboard** | [FSL-1.1-ALv2](LICENSE-FSL) — converts to Apache 2.0 after 2 years |
 | **Client Agent** | [Apache 2.0](LICENSE-APACHE) — no restrictions |
+| **Proxy** (`scmproxy`) | [Apache 2.0](LICENSE-APACHE) — no restrictions |
 
 ---
 

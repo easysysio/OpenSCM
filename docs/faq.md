@@ -24,7 +24,16 @@
     (ARMv6 and up, including Raspberry Pi Zero and Pi 1), i686 (32-bit x86),
     RISC-V 64, PowerPC 64 LE, s390x (IBM Z), and LoongArch64 architectures. On
     Windows it runs on x86_64 and ARM64 (Windows on ARM). The server runs on
-    Linux and Windows, each on x86_64 and ARM64.
+    Linux and Windows, each on x86_64 and ARM64. The proxy (`scmproxy`) runs on
+    Linux x86_64 and ARM64, as packages or as a container image.
+
+??? question "Can I monitor systems that cannot reach the server?"
+    Yes, since 1.2.0. Install **scmproxy** on a host at the edge of the zone —
+    a DMZ, OT or lab network, a branch office — that the agents can reach and
+    that can reach the server. The agents report through it, and the only
+    firewall opening needed is proxy → server. The proxy forwards each request
+    unchanged: the server still verifies every agent's own signature, so a
+    proxy cannot forge or alter results. See [Proxies](guide/proxies.md).
 
 ??? question "Do I need an internet connection to run OpenSCM?"
     No. OpenSCM is fully self-hosted. The server and agents communicate only with
@@ -83,6 +92,10 @@
     2. Ensure the server is reachable from the agent's network
     3. Check agent logs: `sudo journalctl -u scmclient -f`
     4. Confirm the server port (default `8000`) is not blocked by a firewall
+    5. If the agent reports through a proxy: check the proxy is approved under
+       **Systems → Proxies**, and that the agent's `pin_certificate` matches the
+       fingerprint the proxy logs (see
+       [Proxy troubleshooting](guide/proxies.md#troubleshooting))
 
 ??? question "I forgot the admin password. How do I reset it?"
     Password reset requires direct database access. Connect to the SQLite

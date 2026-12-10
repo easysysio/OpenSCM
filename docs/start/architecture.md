@@ -70,6 +70,56 @@ vectors.
 
 ---
 
+## Proxies (scmproxy)
+
+Agents in a network zone with no route to the server can report through
+**scmproxy**, a relay at the edge of that zone (from 1.2.0). The proxy is built
+so that putting it in the path adds no new party the agents or the server must
+trust with their data.
+
+```
+  zone (no route to the server)           │  firewall: one port, proxy → server
+                                          │
+  agent ─┐                                │
+  agent ─┼── HTTPS :8443 ──▶ scmproxy ────┼────▶ OpenSCM server
+  agent ─┘                                │
+```
+
+### :material-swap-horizontal-bold: A Transparent Relay
+The proxy forwards each agent request to the server, and each reply back,
+**without changing it**. Agents keep pinning the **server's** key, never the
+proxy's, and the server keeps verifying each agent's own signature, nonce and
+send time. A compromised proxy can therefore delay or drop traffic, but it
+cannot forge or replay a result, a test, a fix or an upgrade.
+
+### :material-card-account-details: Its Own Identity and Approval
+A proxy has its own Ed25519 key pair and enrolls with the server like an agent,
+always as **pending**: an enrollment token does not approve it, and only an
+**Admin** can (agents need an Editor). It wraps every request it forwards in an
+envelope it signs, and the server accepts forwarded traffic only from an
+approved proxy in the agent's own organization. Anything else is refused before
+the agent's request is looked at.
+
+### :material-arrow-up-bold-circle: One Outbound Connection
+The proxy connects **out** to the server's normal HTTPS URL. Nothing connects
+into the zone, so the only firewall rule needed is proxy → server.
+
+### :material-certificate: Pinned Proxy Certificate
+The proxy serves agents over TLS with a self-signed certificate. Agents accept
+it only when told to with `pin_certificate`: either the fingerprint the proxy
+logs at start, or `first-use`, which trusts the first certificate seen and
+refuses any other after. A CA-signed certificate works without a pin.
+
+### :material-download-lock: Verified Upgrade Cache
+Agents behind a proxy download upgrades from it. The proxy fetches each file
+from the server once and checks it against the SHA-256 the server named before
+caching it and again before serving it; the agent checks it a third time before
+installing.
+
+See the [Proxies guide](../guide/proxies.md) for setup.
+
+---
+
 ## Privacy Architecture
 
 OpenSCM follows a strict **Privacy-First** data model. This is a core design principle, 

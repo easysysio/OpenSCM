@@ -52,6 +52,12 @@
     with the server — no raw system data, no telemetry, nothing else 
     ever leaves your network.
 
+-   :material-lan-connect:{ .lg .middle } __Segmented Networks__
+    ---
+    Agents in a **DMZ, OT network or branch office** report through
+    **scmproxy**, one host at the edge of the zone, over one firewall
+    opening. The proxy relays, but cannot forge or alter a result.
+
 -   :material-file-document-check:{ .lg .middle } __Audit-Ready Reporting__
     ---
     Generate and archive compliance reports as formal **PDF evidence** 
