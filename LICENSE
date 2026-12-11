@@ -1,6 +1,6 @@
 This project uses a dual-license structure:
 
-*   **Client & Common Logic**: Licensed under [Apache License 2.0](LICENSE-APACHE).
-*   **Server & Dashboard**: Licensed under [Functional Source License 1.1](LICENSE-FSL).
+*   **Agent, Proxy & Common Logic** (`scmclient`, `scmproxy`, `scmcommon`): Licensed under [Apache License 2.0](LICENSE-APACHE).
+*   **Server & Dashboard** (`scmserver`): Licensed under [Functional Source License 1.1, ALv2 Future License](LICENSE-FSL). Each version converts to Apache 2.0 two years after its release.
 
-See the individual `LICENSE` files in this repository for full text.
+The full texts are in `LICENSE-APACHE` and `LICENSE-FSL`.
