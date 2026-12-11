@@ -342,6 +342,14 @@ pub async fn systems(
     context.insert("systems", &systems);
     context.insert("has_upgradable", &has_upgradable);
     context.insert("has_proxied", &systems.iter().any(|s| s.via_proxy.is_some()));
+    // New System (1.2.1, R9 part 2): connect directly or through a proxy.
+    context.insert("install_targets", &crate::proxy::install_targets(&pool, &auth.tenant_id).await);
+    let app_url: String = sqlx::query_scalar(
+        "SELECT value FROM settings WHERE skey = 'app_url' AND tenant_id = 'default'",
+    )
+    .fetch_optional(&pool).await.ok().flatten().unwrap_or_default();
+    context.insert("install_direct_url", &crate::proxy::normalize_agent_url(&app_url).unwrap_or_default());
+    context.insert("agent_version", env!("CARGO_PKG_VERSION"));
     context.insert("upgrade_all_count", &upgrade_all_count);
     context.insert("upgrade_all_offline", &upgrade_all_offline);
     context.insert("containers_by_system_json", &containers_by_system_json);

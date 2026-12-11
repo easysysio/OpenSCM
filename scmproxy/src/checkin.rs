@@ -60,7 +60,7 @@ pub fn reset_server_key(cfg: &Config) -> Result<Option<std::path::PathBuf>, Box<
 }
 
 // The host details a check-in reports.
-fn host_payload(cfg: &Config, id: &Identity, nonce: &str) -> UnsignedPayload {
+fn host_payload(cfg: &Config, id: &Identity, nonce: &str, cert_sha256: Option<&str>) -> UnsignedPayload {
     let handshake = id.current_id == "0" || !id.server_pub_path.exists();
     let os = os_info::get();
     UnsignedPayload {
@@ -79,6 +79,8 @@ fn host_payload(cfg: &Config, id: &Identity, nonce: &str) -> UnsignedPayload {
         nonce:            Some(nonce.to_string()),
         sent_at_ms:       Some(next_sent_at_ms()),
         role:             Some("proxy".into()),
+        agent_url:        cfg.listen.public_url.as_deref().map(|u| u.trim().trim_end_matches('/').to_string()),
+        cert_sha256:      cert_sha256.map(str::to_string),
         cmd_enabled:      None,
         ps_enabled:       None,
         cpu_usage:        None,
@@ -97,10 +99,10 @@ fn host_payload(cfg: &Config, id: &Identity, nonce: &str) -> UnsignedPayload {
 // A reply not signed by the pinned key, or not answering this request, is
 // refused and nothing is changed.
 // ─────────────────────────────────────────────────────────────────────────────
-pub async fn checkin(cfg: &Config, http: &reqwest::Client) -> Result<Status, Box<dyn std::error::Error>> {
+pub async fn checkin(cfg: &Config, http: &reqwest::Client, cert_sha256: Option<&str>) -> Result<Status, Box<dyn std::error::Error>> {
     let id = load_identity(cfg)?;
     let nonce = new_nonce();
-    let payload = host_payload(cfg, &id, &nonce);
+    let payload = host_payload(cfg, &id, &nonce, cert_sha256);
     let signature = sign_payload(&payload, &id.signing_key)?;
     let url = format!("{}/proxy/send", cfg.base_url());
 

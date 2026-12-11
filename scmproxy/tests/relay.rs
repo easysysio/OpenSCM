@@ -62,7 +62,7 @@ async fn proxy(pool: &SqlitePool, url: &str, tag: &str, enroll: bool, approve: b
         "[server]\nurl = \"{url}\"\n[proxy]\nstate_dir = \"{}\"\n{extra}", dir.display())).unwrap();
     let mut id = 0;
     if enroll {
-        checkin::checkin(&cfg, &http()).await.unwrap();
+        checkin::checkin(&cfg, &http(), None).await.unwrap();
         id = checkin::load_identity(&cfg).unwrap().current_id.parse().unwrap();
         if approve {
             sqlx::query("UPDATE proxies SET status = 'active' WHERE id = ?").bind(id).execute(pool).await.unwrap();
@@ -113,6 +113,8 @@ fn checkin_body(a: &Identity, id: i64) -> String {
         timestamp: "0".into(), public_key: Some(a.public_base64.clone()), enrollment_token: None,
         server_key: None, protocol: Some(1), nonce: Some(new_nonce()), sent_at_ms: Some(next_sent_at_ms()),
         role: None, cmd_enabled: None, ps_enabled: None, cpu_usage: None, mem_used_mb: None,
+        agent_url: None,
+        cert_sha256: None,
         mem_total_mb: None, disk_used_gb: None, disk_total_gb: None, uptime_secs: None, containers: None,
     };
     signed(serde_json::to_string(&payload).unwrap(), a)

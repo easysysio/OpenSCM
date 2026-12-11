@@ -6,7 +6,9 @@
 // `systems`: a proxy is not checked, grouped, linked to policies or counted
 // toward plan limits. A proxy always enrolls as pending — an enrollment token
 // does not approve it — and only an Admin approves or deletes one.
-// docs/design/1.2.0-scmproxy.md (R2, R6).
+// docs/design/1.2.0-scmproxy.md (R2, R6). From 1.2.1 it also keeps what a
+// proxy reports about how agents reach it (R9 part 1), for the install
+// command on Systems → New System.
 // =============================================================================
 
 use axum::extract::{Extension, Path, Query};
@@ -240,8 +242,8 @@ async fn heartbeat(
     signed_req: &SignedRequest,
     payload: &UnsignedPayload,
 ) -> axum::response::Response {
-    let row: Option<(String, String, Option<i64>)> = match sqlx::query_as(
-        "SELECT key, status, agent_protocol FROM proxies WHERE id = ? AND tenant_id = ?",
+    let row: Option<(String, String, Option<i64>, Option<String>)> = match sqlx::query_as(
+        "SELECT key, status, agent_protocol, cert_sha256 FROM proxies WHERE id = ? AND tenant_id = ?",
     )
     .bind(id)
     .bind(tenant_id)
@@ -254,7 +256,7 @@ async fn heartbeat(
             return reject(StatusCode::INTERNAL_SERVER_ERROR, "Database error");
         }
     };
-    let Some((key, status, known_protocol)) = row else {
+    let Some((key, status, known_protocol, old_cert)) = row else {
         warn!("Proxy ID {} not found for tenant '{}'.", id, tenant_id);
         return reject(StatusCode::NOT_FOUND, "Proxy not found");
     };
@@ -266,8 +268,25 @@ async fn heartbeat(
         return resp;
     }
 
+    // How agents reach it (1.2.1): kept as last reported; a proxy that
+    // reports nothing (before 1.2.1, or no public_url set) leaves them as
+    // they are. Malformed values are ignored.
+    let cert = payload.cert_sha256.as_deref().and_then(normalize_cert_sha256);
+    let agent_url = payload.agent_url.as_deref().and_then(normalize_agent_url);
+    if let (Some(old), Some(new)) = (old_cert.as_deref(), cert.as_deref())
+        && old != new
+    {
+        warn!("Proxy ID {} (tenant '{}') now serves another certificate: {} (was {}). \
+               Agents that pin the old one will refuse it.", id, tenant_id, new, old);
+        crate::audit::record(
+            pool, tenant_id, None, Some(payload.ip.as_str()),
+            "proxy.cert_changed", Some("proxy"), Some(&id.to_string()),
+            Some(serde_json::json!({"old": old, "new": new})),
+        ).await;
+    }
     if let Err(e) = sqlx::query(
         "UPDATE proxies SET name = ?, ver = ?, ip = ?, os = ?, arch = ?, agent_server_key = ?,
+                cert_sha256 = COALESCE(?, cert_sha256), agent_url = COALESCE(?, agent_url),
                 last_seen = CURRENT_TIMESTAMP
           WHERE id = ? AND tenant_id = ?",
     )
@@ -277,6 +296,8 @@ async fn heartbeat(
     .bind(&payload.os)
     .bind(&payload.arch)
     .bind(&payload.server_key)
+    .bind(&cert)
+    .bind(&agent_url)
     .bind(id)
     .bind(tenant_id)
     .execute(pool)
@@ -426,6 +447,12 @@ pub struct ProxyRow {
     pub is_offline: bool,
     pub approved_by: Option<String>,
     pub agents: i64,
+    /// SHA-256 of the certificate it serves agents, "AB:CD:…" (1.2.1).
+    pub cert_sha256: Option<String>,
+    /// The URL agents use: an Admin's, else the one the proxy reported.
+    pub agent_url: Option<String>,
+    /// Whether agent_url is an Admin's (true) or reported (false).
+    pub agent_url_by_admin: bool,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -450,7 +477,10 @@ pub async fn load_proxies(pool: &SqlitePool, tenant_id: &str) -> Result<Vec<Prox
                    - CAST(strftime('%s', p.last_seen) AS INTEGER) > ?) AS is_offline,
                 p.approved_by,
                 (SELECT COUNT(*) FROM systems s
-                  WHERE s.tenant_id = p.tenant_id AND s.via_proxy_id = p.id) AS agents
+                  WHERE s.tenant_id = p.tenant_id AND s.via_proxy_id = p.id) AS agents,
+                p.cert_sha256,
+                COALESCE(NULLIF(p.agent_url_admin, ''), p.agent_url) AS agent_url,
+                (COALESCE(p.agent_url_admin, '') <> '') AS agent_url_by_admin
            FROM proxies p
           WHERE p.tenant_id = ?
           ORDER BY (p.status = 'pending') DESC, p.name COLLATE NOCASE ASC",
@@ -574,5 +604,158 @@ pub async fn proxies_delete(
             error!("Failed to delete proxy {}: {}", id, e);
             Redirect::to("/systems/proxies?error_message=Error%20deleting%20the%20proxy.").into_response()
         }
+    }
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// normalize_cert_sha256 — a reported certificate fingerprint as "AB:CD:…"
+// (32 upper-case hex pairs), or None when it is not a SHA-256.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn normalize_cert_sha256(s: &str) -> Option<String> {
+    let hex: String = s.trim().chars().filter(|c| *c != ':').collect::<String>().to_ascii_uppercase();
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(hex.as_bytes().chunks(2).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(":"))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// normalize_agent_url — an http(s) URL with a host, no trailing slash, at
+// most 300 characters; None otherwise. It ends up in an install command, so
+// anything a shell would read specially is refused too.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn normalize_agent_url(s: &str) -> Option<String> {
+    let s = s.trim().trim_end_matches('/');
+    if s.is_empty() || s.len() > 300 {
+        return None;
+    }
+    if s.chars().any(|c| c.is_whitespace() || "'\"`$\\;&|<>(){}*?!#~^".contains(c)) {
+        return None;
+    }
+    let u = url::Url::parse(s).ok()?;
+    (matches!(u.scheme(), "http" | "https") && u.host().is_some()).then(|| s.to_string())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// InstallTarget — one choice in Systems → New System's "Connect through":
+// this server, or an approved proxy that has reported its certificate and
+// has an agent URL. `ready` is false (with `why`) when one is missing.
+// ─────────────────────────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallTarget {
+    pub id: i64,
+    pub name: String,
+    pub url: String,
+    pub pin: String,
+    pub ready: bool,
+    pub why: String,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// install_targets — the organization's proxies as New System choices (the
+// direct choice is the page's own, from app_url). Pending proxies are left
+// out: they relay nothing yet.
+// ─────────────────────────────────────────────────────────────────────────────
+pub async fn install_targets(pool: &SqlitePool, tenant_id: &str) -> Vec<InstallTarget> {
+    let rows = load_proxies(pool, tenant_id).await.unwrap_or_else(|e| {
+        error!("Failed to load proxies for New System: {}", e);
+        Vec::new()
+    });
+    rows.into_iter()
+        .filter(|p| p.status == "active")
+        .map(|p| {
+            let url = p.agent_url.clone().unwrap_or_default();
+            let pin = p.cert_sha256.clone().unwrap_or_default();
+            let why = if pin.is_empty() {
+                "it has not reported its certificate yet (scmproxy 1.2.1 or later)".to_string()
+            } else if url.is_empty() {
+                "it has no agent URL: set one under Systems → Proxies".to_string()
+            } else {
+                String::new()
+            };
+            InstallTarget {
+                id: p.id,
+                name: p.name.unwrap_or_else(|| format!("proxy {}", p.id)),
+                ready: why.is_empty(),
+                url, pin, why,
+            }
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+pub struct AgentUrlForm {
+    #[serde(default)]
+    pub agent_url: String,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /systems/proxies/agent_url/{id}
+// Set the URL agents use to reach a proxy, over the one it reports; empty
+// goes back to the reported one. Role: Admin, as approving a proxy.
+// ─────────────────────────────────────────────────────────────────────────────
+pub async fn proxies_agent_url(
+    auth: AuthSession,
+    Path(id): Path<i64>,
+    Extension(pool): Extension<SqlitePool>,
+    ip: ClientIp,
+    axum::extract::Form(form): axum::extract::Form<AgentUrlForm>,
+) -> impl IntoResponse {
+    if let Some(redir) = auth::authorize(&auth.role, UserRole::Admin) {
+        return redir;
+    }
+    let value = if form.agent_url.trim().is_empty() {
+        None
+    } else {
+        match normalize_agent_url(&form.agent_url) {
+            Some(u) => Some(u),
+            None => return Redirect::to("/systems/proxies?error_message=The%20agent%20URL%20must%20be%20an%20http%3A%2F%2F%20or%20https%3A%2F%2F%20URL%20with%20a%20host%2C%20like%20https%3A%2F%2Fproxy.example.com%3A8443.").into_response(),
+        }
+    };
+    let done = sqlx::query("UPDATE proxies SET agent_url_admin = ? WHERE id = ? AND tenant_id = ?")
+        .bind(&value).bind(id).bind(&auth.tenant_id)
+        .execute(&pool).await;
+    match done {
+        Ok(r) if r.rows_affected() == 1 => {
+            info!("Agent URL of proxy ID {} set to {:?} by '{}'.", id, value, auth.username);
+            crate::audit::record(
+                &pool, &auth.tenant_id, Some(&auth), Some(ip.as_str()),
+                "proxy.agent_url", Some("proxy"), Some(&id.to_string()),
+                Some(serde_json::json!({"agent_url": value})),
+            ).await;
+            Redirect::to("/systems/proxies").into_response()
+        }
+        Ok(_) => Redirect::to("/systems/proxies?error_message=No%20proxy%20with%20that%20ID.").into_response(),
+        Err(e) => {
+            error!("Failed to set the agent URL of proxy {}: {}", id, e);
+            Redirect::to("/systems/proxies?error_message=Error%20saving%20the%20agent%20URL.").into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+
+    #[test]
+    fn a_fingerprint_is_kept_as_colon_separated_upper_case() {
+        let plain = "39f731525da8d0f9dd01c65a167c3d42cb7e63bee27b5c31511a72dfccbfa667";
+        let want = "39:F7:31:52:5D:A8:D0:F9:DD:01:C6:5A:16:7C:3D:42:CB:7E:63:BE:E2:7B:5C:31:51:1A:72:DF:CC:BF:A6:67";
+        assert_eq!(normalize_cert_sha256(plain).as_deref(), Some(want));
+        assert_eq!(normalize_cert_sha256(want).as_deref(), Some(want));
+        assert_eq!(normalize_cert_sha256("39:F7"), None);
+        assert_eq!(normalize_cert_sha256(&"ZZ".repeat(32)), None);
+    }
+
+    #[test]
+    fn an_agent_url_is_an_http_url_safe_for_a_command_line() {
+        assert_eq!(normalize_agent_url(" https://proxy.dmz:8443/ ").as_deref(), Some("https://proxy.dmz:8443"));
+        assert_eq!(normalize_agent_url("http://10.0.0.5:8443").as_deref(), Some("http://10.0.0.5:8443"));
+        for bad in ["", "proxy.dmz:8443", "ftp://proxy.dmz", "https://proxy.dmz:8443/$(reboot)",
+                    "https://a.b/`id`", "https://a.b/x;rm", "https://a.b/ x", "https://a.b/'q'"] {
+            assert_eq!(normalize_agent_url(bad), None, "{bad}");
+        }
+        assert_eq!(normalize_agent_url(&format!("https://{}.example.com", "a".repeat(300))), None);
     }
 }

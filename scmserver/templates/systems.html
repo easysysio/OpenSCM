@@ -85,9 +85,10 @@
                   <i class="fas fa-arrow-up mr-1"></i> Upgrade All
                 </button>
                 {% endif %}
-                <a href="https://www.openscm.io/start/downloads/#agent-scmclient" target="_blank" class="btn btn-primary btn-sm mr-1" title="Download Agent">
+                <button type="button" class="btn btn-primary btn-sm mr-1" data-toggle="modal" data-target="#newSystemModal"
+                        title="Install the agent on a new system, directly or through a proxy">
                   <i class="fas fa-plus mr-1"></i> New System
-                </a>
+                </button>
                 <a href="/systems/proxies" class="btn btn-outline-secondary btn-sm mr-1"
                    title="scmproxy instances that relay agents in other network zones">
                   <i class="fas fa-network-wired mr-1"></i> Proxies
@@ -345,6 +346,74 @@
 </div>
 
 {# Upgrade All confirmation #}
+{# New System (1.2.1, docs/design/1.2.0-scmproxy.md R9 part 2): the install
+   command for this server or an approved proxy, filled in. The commands are
+   built in the browser with .text(); a pasted enrollment token never leaves
+   the page. #}
+<div class="modal fade" id="newSystemModal" tabindex="-1" role="dialog" aria-hidden="true"
+     data-org="{{ tenant_id | default(value='default') }}" data-version="{{ agent_version | default(value='') }}">
+  <div class="modal-dialog modal-lg" role="document">
+    <div class="modal-content">
+      <div class="modal-header bg-primary">
+        <h5 class="modal-title"><i class="fas fa-plus mr-2"></i>New System</h5>
+        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group col-md-6">
+            <label for="ns-target">Connect through</label>
+            <select id="ns-target" class="form-control form-control-sm">
+              {% set direct_url = install_direct_url | default(value="") %}<option value="direct" data-url="{{ direct_url }}" data-pin="">This server directly{% if direct_url %} ({{ direct_url }}){% endif %}</option>
+              {% for t in install_targets | default(value=[]) %}
+              <option value="{{ t.id }}" data-url="{{ t.url }}" data-pin="{{ t.pin }}"{% if not t.ready %} disabled{% endif %}>Proxy {{ t.name }}{% if t.ready %} ({{ t.url }}){% else %}: {{ t.why }}{% endif %}</option>
+              {% endfor %}
+            </select>
+            <small class="form-text text-muted">A proxy relays agents in a network zone that cannot reach this server.</small>
+          </div>
+          <div class="form-group col-md-6">
+            <label for="ns-token">Enrollment token <span class="text-muted font-weight-normal">(optional)</span></label>
+            <input id="ns-token" type="text" class="form-control form-control-sm" autocomplete="off" spellcheck="false"
+                   placeholder="Paste one to approve the system automatically">
+            <small class="form-text text-muted">A token is shown once, when it is created{% if is_admin %} under <a href="/systems/tokens">Enrollment Tokens</a>{% endif %}. It is added to the command here, in your browser only.</small>
+          </div>
+        </div>
+        <p id="ns-nourl" class="small text-warning d-none mb-2"><i class="fas fa-exclamation-triangle mr-1"></i>
+          This server's address is not known: set the <strong>App URL</strong> under Settings so the command is filled in.</p>
+        <p id="ns-pinned" class="small text-muted d-none mb-2"><i class="fas fa-certificate mr-1"></i>
+          The command pins the proxy's certificate, so the agent trusts that proxy and no other.</p>
+
+        <ul class="nav nav-tabs" role="tablist">
+          <li class="nav-item"><a class="nav-link active" data-toggle="tab" href="#ns-tab-unix" role="tab">Linux, macOS, FreeBSD</a></li>
+          <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#ns-tab-win" role="tab">Windows</a></li>
+          <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#ns-tab-move" role="tab">Existing agent</a></li>
+        </ul>
+        <div class="tab-content border border-top-0 p-2">
+          <div class="tab-pane fade show active" id="ns-tab-unix" role="tabpanel">
+            <p class="small text-muted mb-1">Run as root. It detects the platform, installs the agent and starts it.</p>
+            <pre id="ns-cmd-unix" class="p-2 mb-1" style="background:#f4f6f9; white-space:pre-wrap; font-size:12px;"></pre>
+            <button type="button" class="btn btn-outline-secondary btn-xs ns-copy" data-copy="ns-cmd-unix"><i class="far fa-copy mr-1"></i>Copy</button>
+          </div>
+          <div class="tab-pane fade" id="ns-tab-win" role="tabpanel">
+            <p class="small text-muted mb-1">In an elevated PowerShell. On ARM64 use the <code>-aarch64.exe</code> installer.</p>
+            <pre id="ns-cmd-win" class="p-2 mb-1" style="background:#f4f6f9; white-space:pre-wrap; font-size:12px;"></pre>
+            <button type="button" class="btn btn-outline-secondary btn-xs ns-copy" data-copy="ns-cmd-win"><i class="far fa-copy mr-1"></i>Copy</button>
+          </div>
+          <div class="tab-pane fade" id="ns-tab-move" role="tabpanel">
+            <p class="small text-muted mb-1">Point an installed agent (1.2.1 or later) here. It keeps its system ID and history.</p>
+            <pre id="ns-cmd-move" class="p-2 mb-1" style="background:#f4f6f9; white-space:pre-wrap; font-size:12px;"></pre>
+            <button type="button" class="btn btn-outline-secondary btn-xs ns-copy" data-copy="ns-cmd-move"><i class="far fa-copy mr-1"></i>Copy</button>
+          </div>
+        </div>
+        <p class="small text-muted mt-2 mb-0">The system then appears here as pending, or already approved with a token.</p>
+      </div>
+      <div class="modal-footer">
+        <a href="https://openscm.io/start/downloads/#agent-scmclient" target="_blank" rel="noopener" class="btn btn-link btn-sm mr-auto">All downloads</a>
+        <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 {% if has_upgradable and is_admin %}
 <div class="modal fade" id="upgradeAllModal" tabindex="-1" role="dialog" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered" role="document">
@@ -647,6 +716,56 @@
     if ((startVia === 'direct' || startVia === 'proxy') && $('#via-filter').length) {
       $('#via-filter').val(startVia);
       table.draw();
+    }
+
+    // ── New System: build the install commands (1.2.1) ──────────────────
+    // Every value goes in with .text(); quoted for the shell it lands in.
+    function shq(v) { return "'" + String(v).replace(/'/g, "'\\''") + "'"; }
+    function psq(v) { return "'" + String(v).replace(/'/g, "''") + "'"; }
+    function buildInstallCommands() {
+      const opt = $('#ns-target option:selected');
+      const modal = $('#newSystemModal');
+      const org = String(modal.data('org') || 'default');
+      const ver = String(modal.data('version') || '');
+      const url = String(opt.data('url') || '');
+      const pin = String(opt.data('pin') || '');
+      const token = String($('#ns-token').val() || '').trim();
+      const server = url || 'https://your-openscm-server';
+      $('#ns-nourl').toggleClass('d-none', !!url);
+      $('#ns-pinned').toggleClass('d-none', !pin);
+
+      const unix = ['curl -fsSL https://repo.openscm.io/install.sh | sh -s --', '    --server ' + server];
+      if (org !== 'default') unix.push('    --organization ' + shq(org));
+      if (pin) unix.push('    --pin ' + pin);
+      if (token) unix.push('    --token ' + shq(token));
+      $('#ns-cmd-unix').text(unix.join(' \\\n'));
+
+      const args = ["'/S'", psq('/SERVER=' + server)];
+      if (org !== 'default') args.push(psq('/ORG=' + org));
+      if (pin) args.push(psq('/PIN=' + pin));
+      if (token) args.push(psq('/TOKEN=' + token));
+      $('#ns-cmd-win').text(
+        'Invoke-WebRequest https://repo.openscm.io/stable/windows/scmclient-' + ver + '-1-x86_64.exe -OutFile $env:TEMP\\scmclient-setup.exe\n' +
+        'Start-Process -Wait $env:TEMP\\scmclient-setup.exe -ArgumentList ' + args.join(','));
+
+      $('#ns-cmd-move').text(
+        'sudo scmclient --url ' + server + (pin ? ' --pin ' + pin : '') + '\n' +
+        'sudo systemctl restart scmclient');
+    }
+    $('#ns-target').on('change', buildInstallCommands);
+    $('#ns-token').on('input', buildInstallCommands);
+    $('#newSystemModal').on('show.bs.modal', buildInstallCommands);
+    $('.ns-copy').on('click', function() {
+      const text = $('#' + $(this).data('copy')).text();
+      if (navigator.clipboard) { navigator.clipboard.writeText(text); }
+      $(this).find('i').removeClass('fa-copy').addClass('fa-check');
+    });
+    // From Systems → Proxies → Add agent: /systems?add_agent=<proxy id>
+    const addAgent = new URLSearchParams(window.location.search).get('add_agent');
+    if (addAgent && /^\d+$/.test(addAgent)) {
+      const o = $('#ns-target option').filter(function() { return this.value === addAgent && !this.disabled; });
+      if (o.length) { $('#ns-target').val(addAgent); }
+      $('#newSystemModal').modal('show');
     }
 
     $(document).on('change', '.row-checkbox', function() {

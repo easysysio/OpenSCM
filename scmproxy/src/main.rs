@@ -107,7 +107,7 @@ async fn main() -> std::process::ExitCode {
 
     let mut last: Option<Status> = None;
     loop {
-        match checkin::checkin(&cfg, &http).await {
+        match checkin::checkin(&cfg, &http, Some(&print)).await {
             Ok(status) => {
                 if last.as_ref() != Some(&status) {
                     match &status {

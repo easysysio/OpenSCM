@@ -64,6 +64,9 @@ pub struct ListenConfig {
     pub names: Vec<String>,
     #[serde(default)]
     pub allowed_agents: Vec<String>,
+    /// The URL agents use to reach this proxy, reported to the server so
+    /// Systems → Proxies can show a ready install command (1.2.1, R9).
+    pub public_url: Option<String>,
 }
 
 fn default_organization() -> String { "default".into() }
@@ -94,6 +97,13 @@ impl Config {
             .map_err(|_| format!("listen.address must be an address and port, like {DEFAULT_LISTEN_ADDRESS} (got '{}')", cfg.listen_address()))?;
         if cfg.listen.cert_file.is_some() != cfg.listen.key_file.is_some() {
             return Err("listen.cert_file and listen.key_file go together".into());
+        }
+        if let Some(u) = cfg.listen.public_url.as_deref() {
+            let ok = url::Url::parse(u.trim()).ok()
+                .filter(|p| matches!(p.scheme(), "https" | "http") && p.host().is_some());
+            if ok.is_none() {
+                return Err(format!("listen.public_url must be a URL like https://proxy.example.com:8443 (got '{u}')"));
+            }
         }
         for a in &cfg.listen.allowed_agents {
             parse_net(a).ok_or_else(|| format!("listen.allowed_agents: '{a}' is not an address or a network like 10.20.0.0/16"))?;

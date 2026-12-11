@@ -99,6 +99,14 @@ pub struct UnsignedPayload {
     /// "proxy" when scmproxy checks in (protocol 2); never sent by the agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// scmproxy only (1.2.1): the URL agents should use to reach it
+    /// (`[listen] public_url`), and the SHA-256 of the certificate it serves
+    /// them, so Systems → Proxies can show a ready install command
+    /// (docs/design/1.2.0-scmproxy.md, R9 part 1). Never sent by the agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cert_sha256: Option<String>,
     /// This agent's cmd_enabled / ps_enabled, so the server knows which fix
     /// scripts it may offer (1.1.0, docs/design/1.1.0-remediation.md). The
     /// agent still checks its own config before running any fix.

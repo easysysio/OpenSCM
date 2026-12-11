@@ -1,10 +1,21 @@
 # =========================================================
 # OpenSCM Client Windows Installer
+#
+# Interactive: asks for the server URL, organization and, for an agent behind
+# an scmproxy, the proxy's certificate fingerprint.
+# Silent (1.2.1), as Systems -> New System shows it:
+#   scmclient-installer.exe /S /SERVER=https://proxy.dmz:8443 /PIN=39:F7:... /TOKEN=...
+#   /SERVER=  server or scmproxy URL (required on a first install)
+#   /ORG=     organization (default: default)
+#   /PIN=     certificate fingerprint of an scmproxy, or first-use
+#   /TOKEN=   enrollment token (auto-approves the system)
+# A silent upgrade without them keeps the settings already in the registry.
 # =========================================================
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "nsDialogs.nsh"
+!include "LogicLib.nsh"
 
 # --- Build Parameters ---
 !ifndef VERSION
@@ -40,6 +51,14 @@ Var Text2
 Var ExistingURL
 Var ExistingOrg
 Var ProgramData
+Var Pin
+Var Label3
+Var Text3
+Var ExistingPin
+Var ArgServer
+Var ArgOrg
+Var ArgPin
+Var ArgToken
 
 # --- Pages ---
 !insertmacro MUI_PAGE_WELCOME
@@ -52,12 +71,51 @@ Page custom SetCustom GetCustom
 !insertmacro MUI_LANGUAGE "English"
 
 # =========================================================
+# COMMAND LINE: /SERVER= /ORG= /PIN= /TOKEN=
+# =========================================================
+Function .onInit
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/SERVER=" $ArgServer
+    ${If} ${Errors}
+        StrCpy $ArgServer ""
+    ${EndIf}
+    ClearErrors
+    ${GetOptions} $R0 "/ORG=" $ArgOrg
+    ${If} ${Errors}
+        StrCpy $ArgOrg ""
+    ${EndIf}
+    ClearErrors
+    ${GetOptions} $R0 "/PIN=" $ArgPin
+    ${If} ${Errors}
+        StrCpy $ArgPin ""
+    ${EndIf}
+    ClearErrors
+    ${GetOptions} $R0 "/TOKEN=" $ArgToken
+    ${If} ${Errors}
+        StrCpy $ArgToken ""
+    ${EndIf}
+FunctionEnd
+
+# =========================================================
 # CUSTOM PAGE: Server URL
 # =========================================================
 Function SetCustom
     SetRegView 64
     ReadRegStr $ExistingURL HKLM "SOFTWARE\OpenSCM\Client" "ServerURL"
     ReadRegStr $ExistingOrg HKLM "SOFTWARE\OpenSCM\Client" "Organization"
+    ReadRegStr $ExistingPin HKLM "SOFTWARE\OpenSCM\Client" "PinCertificate"
+
+    # The command line wins over what is installed
+    ${If} $ArgServer != ""
+        StrCpy $ExistingURL $ArgServer
+    ${EndIf}
+    ${If} $ArgOrg != ""
+        StrCpy $ExistingOrg $ArgOrg
+    ${EndIf}
+    ${If} $ArgPin != ""
+        StrCpy $ExistingPin $ArgPin
+    ${EndIf}
 
     # Defaults if not already set
     StrCmp $ExistingURL "" 0 +2
@@ -78,12 +136,18 @@ Function SetCustom
     ${NSD_CreateText} 0 44u 100% 12u "$ExistingOrg"
     Pop $Text2
 
+    ${NSD_CreateLabel} 0 64u 100% 20u "Certificate fingerprint (only when the URL is an scmproxy with a self-signed certificate; leave empty otherwise):"
+    Pop $Label3
+    ${NSD_CreateText} 0 86u 100% 12u "$ExistingPin"
+    Pop $Text3
+
     nsDialogs::Show
 FunctionEnd
 
 Function GetCustom
     ${NSD_GetText} $Text1 $ServerURL
     ${NSD_GetText} $Text2 $Organization
+    ${NSD_GetText} $Text3 $Pin
 FunctionEnd
 
 # =========================================================
@@ -93,6 +157,30 @@ Section "Install"
     ReadEnvStr $ProgramData "PROGRAMDATA"
     SetShellVarContext all
     SetRegView 64
+
+    # Silent installs skip the page: take the command line, else keep what is
+    # installed. Before 1.2.1 a silent install wrote an empty server URL.
+    ${If} ${Silent}
+        ReadRegStr $ServerURL HKLM "SOFTWARE\OpenSCM\Client" "ServerURL"
+        ReadRegStr $Organization HKLM "SOFTWARE\OpenSCM\Client" "Organization"
+        ReadRegStr $Pin HKLM "SOFTWARE\OpenSCM\Client" "PinCertificate"
+        ${If} $ArgServer != ""
+            StrCpy $ServerURL $ArgServer
+        ${EndIf}
+        ${If} $ArgOrg != ""
+            StrCpy $Organization $ArgOrg
+        ${EndIf}
+        ${If} $ArgPin != ""
+            StrCpy $Pin $ArgPin
+        ${EndIf}
+    ${EndIf}
+    ${If} $Organization == ""
+        StrCpy $Organization "default"
+    ${EndIf}
+    ${If} $ServerURL == ""
+        MessageBox MB_OK|MB_ICONSTOP "No server URL: pass /SERVER=https://your-openscm-server" /SD IDOK
+        Abort
+    ${EndIf}
 
     # --- 1. PRE-INSTALL: STOP SERVICE & RELEASE LOCKS ---
     DetailPrint "Checking for existing client instance..."
@@ -133,6 +221,16 @@ Section "Install"
     WriteRegStr HKLM "SOFTWARE\OpenSCM\Client" "Heartbeat"    "300"
     WriteRegStr HKLM "SOFTWARE\OpenSCM\Client" "LogLevel"     "info"
     WriteRegStr HKLM "SOFTWARE\OpenSCM\Client" "CmdEnabled"   "false"
+    # Certificate pin for an scmproxy (1.2.1); empty removes it
+    ${If} $Pin != ""
+        WriteRegStr HKLM "SOFTWARE\OpenSCM\Client" "PinCertificate" "$Pin"
+    ${Else}
+        DeleteRegValue HKLM "SOFTWARE\OpenSCM\Client" "PinCertificate"
+    ${EndIf}
+    # Enrollment token from /TOKEN= only; never removed here
+    ${If} $ArgToken != ""
+        WriteRegStr HKLM "SOFTWARE\OpenSCM\Client" "EnrollmentToken" "$ArgToken"
+    ${EndIf}
     # NOTE: KeyPath was removed — key storage path is a hardcoded constant in the binary
 
     # --- 5. SERVICE RESTART ---

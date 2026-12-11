@@ -972,7 +972,7 @@ pub async fn seed_plan_limits(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 // a higher version was migrated by a newer OpenSCM, and this build refuses
 // to run on it rather than write to tables it does not understand.
 // ─────────────────────────────────────────────────────────────────────────────
-pub const SCHEMA_VERSION: i64 = 54;
+pub const SCHEMA_VERSION: i64 = 55;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: run_migrations
@@ -3266,6 +3266,22 @@ async fn run_migrations_on(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         }
         sqlx::query("UPDATE schema_info SET version = 54").execute(pool).await?;
         info!("Schema migration v53 → v54 complete.");
+    }
+
+    // v55: what an scmproxy reports so Systems can show a ready install
+    // command (docs/design/1.2.0-scmproxy.md, R9 part 1): the SHA-256 of the
+    // certificate it serves agents, the URL it says agents should use, and an
+    // Admin's URL, which wins over the reported one.
+    if version < 55 {
+        info!("Running schema migration v54 → v55 (scmproxy install commands)...");
+        for col in ["cert_sha256", "agent_url", "agent_url_admin"] {
+            if table_exists(pool, "proxies").await && !column_exists(pool, "proxies", col).await {
+                sqlx::query(&format!("ALTER TABLE proxies ADD COLUMN {col} TEXT"))
+                    .execute(pool).await?;
+            }
+        }
+        sqlx::query("UPDATE schema_info SET version = 55").execute(pool).await?;
+        info!("Schema migration v54 → v55 complete.");
     }
 
     Ok(())

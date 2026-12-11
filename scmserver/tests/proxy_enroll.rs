@@ -207,3 +207,92 @@ async fn the_proxies_page_lists_them_and_delete_frees_their_agents() {
     assert_eq!(count(&pool, "SELECT COUNT(*) FROM systems WHERE via_proxy_id IS NULL").await, 1, "its agent stays, unmarked");
     assert_eq!(count(&pool, "SELECT COUNT(*) FROM audit_log WHERE action = 'proxy.delete'").await, 1);
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1.2.1, R9 part 1: a proxy reports where agents reach it and its certificate.
+// ─────────────────────────────────────────────────────────────────────────────
+const FP: &str = "39:F7:31:52:5D:A8:D0:F9:DD:01:C6:5A:16:7C:3D:42:CB:7E:63:BE:E2:7B:5C:31:51:1A:72:DF:CC:BF:A6:67";
+
+async fn proxy_row(pool: &SqlitePool) -> scmserver::proxy::ProxyRow {
+    scmserver::proxy::load_proxies(pool, "default").await.unwrap().remove(0)
+}
+
+#[tokio::test]
+async fn a_proxy_reports_its_agent_url_and_certificate_and_a_change_is_audited() {
+    let pool = db().await;
+    let id = enroll(&pool).await;
+    let mut hb = checkin(&id.to_string(), "n-1", now_ms() + 10);
+    hb["agent_url"] = json!("https://edge.dmz.example.com:8443/");
+    hb["cert_sha256"] = json!(FP.replace(':', "").to_lowercase());
+    assert_eq!(call(&pool, "/proxy/send", &hb, &proxy_key()).await.0, StatusCode::OK);
+    let p = proxy_row(&pool).await;
+    assert_eq!(p.agent_url.as_deref(), Some("https://edge.dmz.example.com:8443"), "trailing slash dropped");
+    assert_eq!(p.cert_sha256.as_deref(), Some(FP), "kept as AB:CD:…");
+    assert!(!p.agent_url_by_admin);
+
+    // A heartbeat without them (an older proxy) keeps what was reported.
+    assert_eq!(call(&pool, "/proxy/send", &checkin(&id.to_string(), "n-2", now_ms() + 20), &proxy_key()).await.0, StatusCode::OK);
+    assert_eq!(proxy_row(&pool).await.cert_sha256.as_deref(), Some(FP));
+
+    // Malformed values are ignored, not stored.
+    let mut bad = checkin(&id.to_string(), "n-3", now_ms() + 30);
+    bad["agent_url"] = json!("https://edge/$(reboot)");
+    bad["cert_sha256"] = json!("39:F7");
+    assert_eq!(call(&pool, "/proxy/send", &bad, &proxy_key()).await.0, StatusCode::OK);
+    let p = proxy_row(&pool).await;
+    assert_eq!(p.agent_url.as_deref(), Some("https://edge.dmz.example.com:8443"));
+    assert_eq!(p.cert_sha256.as_deref(), Some(FP));
+    assert_eq!(count(&pool, "SELECT COUNT(*) FROM audit_log WHERE action = 'proxy.cert_changed'").await, 0);
+
+    // Another certificate is kept and audited.
+    let mut other = checkin(&id.to_string(), "n-4", now_ms() + 40);
+    other["cert_sha256"] = json!("AB".repeat(32));
+    assert_eq!(call(&pool, "/proxy/send", &other, &proxy_key()).await.0, StatusCode::OK);
+    assert!(proxy_row(&pool).await.cert_sha256.unwrap().starts_with("AB:AB"));
+    assert_eq!(count(&pool, "SELECT COUNT(*) FROM audit_log WHERE action = 'proxy.cert_changed'").await, 1);
+}
+
+#[tokio::test]
+async fn an_admins_agent_url_wins_and_only_ready_active_proxies_are_install_choices() {
+    let pool = db().await;
+    let id = enroll(&pool).await;
+    let set = |role: &'static str, url: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let _ = scmserver::proxy::proxies_agent_url(
+                session(role), Path(id), Extension(pool), ClientIp("10.0.0.1".into()),
+                axum::extract::Form(scmserver::proxy::AgentUrlForm { agent_url: url.into() }),
+            ).await.into_response();
+        }
+    };
+
+    // Pending: not offered at all.
+    assert!(scmserver::proxy::install_targets(&pool, "default").await.is_empty());
+    let _ = scmserver::proxy::proxies_approve(session("admin"), Path(id), Extension(pool.clone()),
+                                               ClientIp("10.0.0.1".into())).await.into_response();
+    // Active without a certificate: offered, not ready.
+    let t = scmserver::proxy::install_targets(&pool, "default").await;
+    assert_eq!(t.len(), 1);
+    assert!(!t[0].ready && t[0].why.contains("certificate"), "{}", t[0].why);
+
+    let mut hb = checkin(&id.to_string(), "n-1", now_ms() + 10);
+    hb["cert_sha256"] = json!(FP);
+    hb["agent_url"] = json!("https://reported.example.com:8443");
+    assert_eq!(call(&pool, "/proxy/send", &hb, &proxy_key()).await.0, StatusCode::OK);
+    let t = &scmserver::proxy::install_targets(&pool, "default").await[0];
+    assert!(t.ready);
+    assert_eq!((t.url.as_str(), t.pin.as_str()), ("https://reported.example.com:8443", FP));
+
+    // An Editor cannot set it; an Admin can, and it wins; empty goes back.
+    set("editor", "https://editor.example.com").await;
+    assert_eq!(proxy_row(&pool).await.agent_url.as_deref(), Some("https://reported.example.com:8443"));
+    set("admin", "https://edge.example.com:8443").await;
+    let p = proxy_row(&pool).await;
+    assert_eq!((p.agent_url.as_deref(), p.agent_url_by_admin), (Some("https://edge.example.com:8443"), true));
+    assert_eq!(count(&pool, "SELECT COUNT(*) FROM audit_log WHERE action = 'proxy.agent_url'").await, 1);
+    set("admin", "not a url").await;
+    assert_eq!(proxy_row(&pool).await.agent_url.as_deref(), Some("https://edge.example.com:8443"), "refused");
+    set("admin", "").await;
+    let p = proxy_row(&pool).await;
+    assert_eq!((p.agent_url.as_deref(), p.agent_url_by_admin), (Some("https://reported.example.com:8443"), false));
+}

@@ -359,6 +359,12 @@ pub struct UnsignedPayload {
     /// agents. See docs/design/1.2.0-scmproxy.md, R2.
     #[serde(default)]
     pub role: Option<String>,
+    /// scmproxy only (1.2.1, R9 part 1): where agents reach it and the
+    /// SHA-256 of its certificate. Ignored from anything but a proxy.
+    #[serde(default)]
+    pub agent_url: Option<String>,
+    #[serde(default)]
+    pub cert_sha256: Option<String>,
     /// Whether the agent's config allows CMD (shell) and PS (PowerShell)
     /// commands — and so fix scripts of that kind. None from agents before
     /// 1.1.0. See docs/design/1.1.0-remediation.md.
