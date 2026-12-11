@@ -11,10 +11,15 @@
 //   pin_certificate = "AB:CD:…"       accept only the certificate with this
 //                                     SHA-256 (scmproxy logs it at start)
 //
-// Unset, nothing changes: only CA-signed certificates are accepted. A
-// CA-signed certificate is always accepted, pinned or not. The pin for
-// "first-use" is kept per host in the agent's key folder; `scmclient
-// --reset-proxy-cert` forgets it. The server's signing key stays pinned as
+// Unset, only CA-signed certificates are accepted — unless the server has
+// vouched for the proxy (1.2.2, docs/design/1.2.0-scmproxy.md, R10): an agent
+// that holds the server's key asks it, through the proxy, which certificate
+// the proxy serves (agent::vouch), and pins that one, marked "vouched". A
+// vouched pin follows the proxy's certificate when the server vouches for a
+// new one; a fingerprint set by hand never changes. A CA-signed certificate
+// is always accepted, pinned or not. Pins for "first-use" and vouched pins
+// are kept per host in the agent's key folder; `scmclient
+// --reset-proxy-cert` forgets them. The server's signing key stays pinned as
 // before — this only decides which TLS endpoint the agent will talk to.
 // =============================================================================
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -24,8 +29,8 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, Error as TlsError, SignatureScheme};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use tracing::{error, info};
+use std::sync::{Arc, Mutex};
+use tracing::{error, info, warn};
 
 pub const FIRST_USE: &str = "first-use";
 
@@ -33,7 +38,13 @@ pub const FIRST_USE: &str = "first-use";
 pub enum Pin {
     FirstUse,
     Fingerprint(String),
+    /// No pin_certificate; accept the certificate the server vouched for,
+    /// as kept in the host's pin file (R10).
+    Vouched,
 }
+
+// The marker on the second line of a pin file the server vouched for.
+const VOUCHED: &str = "vouched";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // parse_pin — the pin_certificate setting: None when unset or empty, an error
@@ -65,6 +76,35 @@ fn pretty(fp: &str) -> String {
 pub fn pin_path(dir: &Path, host: &str) -> PathBuf {
     let h = hex::encode(Sha256::digest(host.to_ascii_lowercase().as_bytes()));
     dir.join(format!("tls_{}.pin", &h[..8]))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// read_pin — a pin file: the fingerprint (plain upper-case hex) on its first
+// line and whether the server vouched for it (a second line "vouched").
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn read_pin(path: &Path) -> Option<(String, bool)> {
+    let body = std::fs::read_to_string(path).ok()?;
+    let mut lines = body.lines().map(str::trim);
+    let fp = lines.next().filter(|l| !l.is_empty())?.to_string();
+    Some((fp, lines.next() == Some(VOUCHED)))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// save_vouched — pin `fp` for `host` as vouched for by the server (R10).
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn save_vouched(dir: &Path, host: &str, fp: &str) -> std::io::Result<()> {
+    std::fs::write(pin_path(dir, host), format!("{fp}\n{VOUCHED}\n"))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// startup_pin — the pin to start with: the configured one, else Vouched when
+// the server already vouched for this URL's host, else none.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn startup_pin(configured: Option<Pin>, dir: &Path, url: &str) -> Option<Pin> {
+    configured.or_else(|| {
+        let host = url_host(url);
+        (!host.is_empty() && matches!(read_pin(&pin_path(dir, &host)), Some((_, true)))).then_some(Pin::Vouched)
+    })
 }
 
 // The host part of a server URL ("" if it has none).
@@ -112,9 +152,13 @@ pub fn describe(pin: Option<&Pin>, url: &str, dir: &Path) -> String {
     match pin {
         None => "CA-signed only".to_string(),
         Some(Pin::Fingerprint(fp)) => format!("CA-signed, or pinned for {ep}: {}", short(fp)),
-        Some(Pin::FirstUse) => match std::fs::read_to_string(pin_path(dir, &url_host(url))) {
-            Ok(fp) => format!("CA-signed, or pinned on first use for {ep}: {}", short(fp.trim())),
-            Err(_) => format!("CA-signed, or pinned on first use for {ep} (nothing pinned yet)"),
+        Some(Pin::FirstUse) => match read_pin(&pin_path(dir, &url_host(url))) {
+            Some((fp, _)) => format!("CA-signed, or pinned on first use for {ep}: {}", short(&fp)),
+            None => format!("CA-signed, or pinned on first use for {ep} (nothing pinned yet)"),
+        },
+        Some(Pin::Vouched) => match read_pin(&pin_path(dir, &url_host(url))) {
+            Some((fp, true)) => format!("CA-signed, or pinned for {ep} (vouched by the server): {}", short(&fp)),
+            _ => "CA-signed only".to_string(),
         },
     }
 }
@@ -147,6 +191,31 @@ pub fn is_unknown_issuer(err: &(dyn std::error::Error + 'static)) -> bool {
         cur = e.source();
     }
     false
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// is_refused_certificate — is_unknown_issuer, or a certificate that is not the
+// one the server vouched for: either way the server may vouch for it (R10).
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn is_refused_certificate(err: &(dyn std::error::Error + 'static)) -> bool {
+    fn not_vouched(e: &(dyn std::error::Error + 'static)) -> bool {
+        if let Some(TlsError::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure)) =
+            e.downcast_ref::<TlsError>() {
+            return true;
+        }
+        if let Some(inner) = e.downcast_ref::<std::io::Error>().and_then(|io| io.get_ref()) {
+            return not_vouched(inner);
+        }
+        false
+    }
+    let mut cur = Some(err);
+    while let Some(e) = cur {
+        if not_vouched(e) {
+            return true;
+        }
+        cur = e.source();
+    }
+    is_unknown_issuer(err)
 }
 
 // The hint logged once when a certificate is refused and no pin is set.
@@ -193,17 +262,26 @@ impl ServerCertVerifier for PinningVerifier {
                         server.pin_certificate; refused.", pretty(&seen));
                 Err(TlsError::General("certificate does not match server.pin_certificate".into()))
             }
+            Pin::Vouched => match read_pin(&pin_path(&self.dir, &host)) {
+                Some((fp, true)) if fp == seen => Ok(ServerCertVerified::assertion()),
+                _ => {
+                    // Not (or no longer) the certificate the server vouched
+                    // for: the agent asks the server again (agent::vouch).
+                    warn!("{host} presented certificate {}, not the one the server vouched for.", pretty(&seen));
+                    Err(TlsError::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))
+                }
+            },
             Pin::FirstUse => {
                 let path = pin_path(&self.dir, &host);
-                match std::fs::read_to_string(&path) {
-                    Ok(pinned) if pinned.trim() == seen => Ok(ServerCertVerified::assertion()),
-                    Ok(_) => {
+                match read_pin(&path) {
+                    Some((pinned, _)) if pinned == seen => Ok(ServerCertVerified::assertion()),
+                    Some(_) => {
                         error!("SECURITY ALERT: {host} presented certificate {}, not the one pinned \
                                 on first use; refused. If the proxy's certificate was replaced, run \
                                 `scmclient --reset-proxy-cert` on this host.", pretty(&seen));
                         Err(TlsError::General("certificate does not match the pinned one".into()))
                     }
-                    Err(_) => {
+                    None => {
                         std::fs::write(&path, &seen)
                             .map_err(|e| TlsError::General(format!("cannot save the certificate pin: {e}")))?;
                         info!("Pinned the certificate of {host} on first use: SHA-256 {}.", pretty(&seen));
@@ -244,6 +322,71 @@ pub fn http_client(pin: Option<Pin>, dir: &Path, timeout: std::time::Duration)
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
     Ok(builder.use_preconfigured_tls(tls).build()?)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RecordingVerifier — for the probe only (R10): accepts any certificate and
+// records the SHA-256 of the one it saw, so the agent can compare it with the
+// one the server vouches for. The handshake signatures are still checked, so
+// the peer holds the key of the certificate it showed. Nothing sensitive is
+// sent over a connection made with it.
+// ─────────────────────────────────────────────────────────────────────────────
+#[derive(Debug)]
+struct RecordingVerifier {
+    provider: Arc<CryptoProvider>,
+    seen: Seen,
+}
+
+impl ServerCertVerifier for RecordingVerifier {
+    fn verify_server_cert(&self, end_entity: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>,
+                          _: &[u8], _: UnixTime) -> Result<ServerCertVerified, TlsError> {
+        let fp = fingerprint(end_entity);
+        let mut seen = self.seen.lock().map_err(|_| TlsError::General("poisoned".into()))?;
+        match seen.as_ref() {
+            // One probe, one certificate: a second, different one is refused.
+            Some(first) if *first != fp => Err(TlsError::General("the certificate changed during the probe".into())),
+            _ => { *seen = Some(fp); Ok(ServerCertVerified::assertion()) }
+        }
+    }
+
+    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct)
+        -> Result<HandshakeSignatureValid, TlsError> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct)
+        -> Result<HandshakeSignatureValid, TlsError> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// probe_client — a one-off client for the probe, and where the certificate
+// it saw is recorded. No connection pooling: the probe's connection is never
+// reused for anything else.
+// ─────────────────────────────────────────────────────────────────────────────
+// Where the probe records the certificate it saw.
+pub type Seen = Arc<Mutex<Option<String>>>;
+
+pub fn probe_client(timeout: std::time::Duration) -> Result<(reqwest::Client, Seen), Box<dyn std::error::Error>> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let seen = Arc::new(Mutex::new(None));
+    let verifier = RecordingVerifier { provider: provider.clone(), seen: seen.clone() };
+    let tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .pool_max_idle_per_host(0)
+        .use_preconfigured_tls(tls)
+        .build()?;
+    Ok((client, seen))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -363,11 +506,81 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    // R10: a pin the server vouched for — kept per host, marked, and only that.
+    #[test]
+    fn a_vouched_pin_is_kept_marked_and_accepts_only_that_certificate() {
+        let d = dir("vouched");
+        let (good, other) = (self_signed(), self_signed());
+        let url = "https://proxy.zone:8443";
+        assert_eq!(startup_pin(None, &d, url), None, "nothing vouched for yet");
+        assert_eq!(describe(Some(&Pin::Vouched), url, &d), "CA-signed only");
+
+        // A first-use pin is not a vouched one.
+        std::fs::write(pin_path(&d, "proxy.zone"), fingerprint(&good)).unwrap();
+        assert_eq!(read_pin(&pin_path(&d, "proxy.zone")), Some((fingerprint(&good), false)));
+        assert_eq!(startup_pin(None, &d, url), None);
+        let v = PinningVerifier::new(Pin::Vouched, d.clone()).unwrap();
+        assert!(!check(&v, &good), "only a vouched pin counts");
+
+        save_vouched(&d, "proxy.zone", &fingerprint(&good)).unwrap();
+        assert_eq!(read_pin(&pin_path(&d, "proxy.zone")), Some((fingerprint(&good), true)));
+        assert_eq!(startup_pin(None, &d, url), Some(Pin::Vouched));
+        assert_eq!(startup_pin(Some(Pin::FirstUse), &d, url), Some(Pin::FirstUse), "a configured pin wins");
+        assert!(describe(Some(&Pin::Vouched), url, &d).starts_with("CA-signed, or pinned for proxy.zone:8443 (vouched by the server): "));
+        assert!(check(&v, &good));
+
+        let name = ServerName::try_from("proxy.zone").unwrap();
+        let err = v.verify_server_cert(&other, &[], &name, &[], UnixTime::now()).unwrap_err();
+        assert_eq!(err, TlsError::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+        assert!(is_refused_certificate(&std::io::Error::other(err)), "so the agent asks the server again");
+
+        // A first-use pin file written by a vouch is still read by first-use.
+        let fu = PinningVerifier::new(Pin::FirstUse, d.clone()).unwrap();
+        assert!(check(&fu, &good));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn the_probe_records_the_certificate_and_a_vouched_pin_then_holds() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let d = dir("probe");
+        let ((first, first_fp), (second, _)) = (https_server_fp().await, https_server_fp().await);
+        let timeout = std::time::Duration::from_secs(5);
+
+        let (probe, seen) = probe_client(timeout).unwrap();
+        assert_eq!(probe.get(&first).send().await.unwrap().status(), 200, "the probe accepts any certificate");
+        assert_eq!(seen.lock().unwrap().as_deref(), Some(first_fp.as_str()), "and records the one it saw");
+
+        let vouched = http_client(Some(Pin::Vouched), &d, timeout).unwrap();
+        let refused = vouched.get(&first).send().await.expect_err("nothing vouched for yet");
+        assert!(is_refused_certificate(&refused), "{refused:?}");
+        save_vouched(&d, "127.0.0.1", &first_fp).unwrap();
+        assert_eq!(vouched.get(&first).send().await.unwrap().status(), 200, "the vouched certificate");
+        // The proxy's certificate renewed (same host, other certificate):
+        // refused until the server vouches for the new one.
+        let renewed = vouched.get(&second).send().await.expect_err("not the vouched certificate");
+        assert!(is_refused_certificate(&renewed), "{renewed:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // As https_server, also returning the certificate's fingerprint.
+    async fn https_server_fp() -> (String, String) {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap().self_signed(&key).unwrap();
+        let fp = fingerprint(cert.der());
+        (serve_tls(key, cert).await, fp)
+    }
+
     // A one-request HTTPS server on 127.0.0.1 with a fresh self-signed
     // certificate; returns its URL.
     async fn https_server() -> String {
         let key = rcgen::KeyPair::generate().unwrap();
         let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap().self_signed(&key).unwrap();
+        serve_tls(key, cert).await
+    }
+
+    // Serves "ok" over TLS with `cert` on a free local port; returns the URL.
+    async fn serve_tls(key: rcgen::KeyPair, cert: rcgen::Certificate) -> String {
         let tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions().unwrap()
             .with_no_client_auth()

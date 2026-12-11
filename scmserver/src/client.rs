@@ -34,6 +34,11 @@ struct AuthCheck {
 // docs/design/0.11.0-agent-protocol.md, D5.
 pub const PROTOCOL: i64 = 1;
 
+// Features this server's signed replies advertise (bind_reply). "vouch": it
+// answers a probe with the certificate of the proxy the probe came through
+// (docs/design/1.2.0-scmproxy.md, R10).
+pub const FEATURES: &[&str] = &["vouch"];
+
 // How far a protocol-1 request's sent_at_ms may be from the server's clock.
 pub const MAX_CLOCK_SKEW_MS: i64 = 5 * 60 * 1000;
 
@@ -157,6 +162,9 @@ impl Table {
 fn bind_reply(reply: &mut serde_json::Value, payload: &UnsignedPayload) {
     if payload.protocol.is_some() {
         reply["protocol"] = serde_json::json!(PROTOCOL);
+        // What this server understands beyond the protocol, so an agent only
+        // asks for it from a server that answers (1.2.2: "vouch", R10).
+        reply["features"] = serde_json::json!(FEATURES);
         if let Some(n) = &payload.nonce {
             reply["nonce"] = serde_json::json!(n);
         }
@@ -448,6 +456,12 @@ pub(crate) async fn send_inner(
             Json(serde_json::json!({"error": "Unauthorized: Tenant does not exist"})),
         )
             .into_response();
+    }
+
+    // A probe asks only which certificate the proxy it came through serves
+    // (R10); it is answered before anything else and records nothing else.
+    if payload.probe == Some(true) {
+        return answer_probe(&pool, tenant_id, id, &signed_req, &payload, via).await;
     }
 
     let mut response_data = serde_json::json!({});
@@ -1175,6 +1189,86 @@ pub(crate) async fn send_inner(
                 Json(serde_json::json!({"error": "Signing Error"})),
             )
                 .into_response()
+        }
+    }
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// answer_probe — the server vouches for its proxy (docs/design/1.2.0-
+// scmproxy.md, R10). A registered agent that meets a proxy certificate it does
+// not trust asks, through that proxy, which certificate the proxy serves. The
+// reply is signed with the key the agent holds and repeats its nonce:
+//   {"command": "VOUCH", "proxy": <name>, "proxy_cert_sha256": "AB:CD:…"}
+// The fingerprint is the one the proxy reported at its last check-in, and is
+// left out when the probe did not come through an approved proxy, or the
+// proxy has not reported one. Nothing but the request time (replay guard) is
+// recorded: no heartbeat, no last_seen, no via_proxy_id.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn answer_probe(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    id: i64,
+    signed_req: &SignedRequest,
+    payload: &UnsignedPayload,
+    via: Option<i64>,
+) -> axum::response::Response {
+    if id <= 0 || payload.protocol.is_none() {
+        return reject(StatusCode::BAD_REQUEST, "A probe comes from a registered agent speaking protocol 1");
+    }
+    let auth = match sqlx::query_as::<_, AuthCheck>(
+        "SELECT key, status, agent_protocol FROM systems WHERE id = ? AND tenant_id = ?",
+    )
+    .bind(id)
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(a)) => a,
+        Ok(None) => return reject(StatusCode::NOT_FOUND, "Agent not found"),
+        Err(e) => {
+            error!("DB error fetching agent {} for a probe: {}", id, e);
+            return reject(StatusCode::INTERNAL_SERVER_ERROR, "Database error");
+        }
+    };
+    if auth.status.as_deref() == Some("denied") {
+        return reject(StatusCode::FORBIDDEN, "Agent is denied");
+    }
+    if let Err(err) = verify_signature(&signed_req.payload, &signed_req.signature, &auth.key) {
+        warn!("SECURITY: probe with an invalid signature for Agent ID {} (tenant '{}'): {}", id, tenant_id, err);
+        return reject(StatusCode::UNAUTHORIZED, "Invalid Signature");
+    }
+    if let Err(resp) = claim_request(pool, Table::Systems, tenant_id, id, auth.agent_protocol, payload.protocol, payload.sent_at_ms).await {
+        return resp;
+    }
+
+    let mut reply = serde_json::json!({ "command": "VOUCH" });
+    if let Some(proxy_id) = via {
+        let row: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT name, cert_sha256 FROM proxies WHERE id = ? AND tenant_id = ? AND status = 'active'",
+        )
+        .bind(proxy_id)
+        .bind(tenant_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap_or(None);
+        if let Some((name, cert)) = row {
+            reply["proxy"] = serde_json::json!(name);
+            if let Some(fp) = cert.as_deref().and_then(crate::proxy::normalize_cert_sha256) {
+                reply["proxy_cert_sha256"] = serde_json::json!(fp);
+            }
+        }
+    }
+    info!("Agent ID {} (tenant '{}') asked which certificate {} serves: {}.", id, tenant_id,
+          reply["proxy"].as_str().map(|n| format!("proxy '{n}'")).unwrap_or_else(|| "its connection".into()),
+          reply["proxy_cert_sha256"].as_str().unwrap_or("none known"));
+
+    bind_reply(&mut reply, payload);
+    match sign_response_for(pool, tenant_id, reply, payload.server_key.as_deref()).await {
+        Ok(signed) => (StatusCode::OK, Json(signed)).into_response(),
+        Err(e) => {
+            error!("Failed to sign a probe reply for tenant '{}': {}", tenant_id, e);
+            reject(StatusCode::INTERNAL_SERVER_ERROR, "Signing Error")
         }
     }
 }

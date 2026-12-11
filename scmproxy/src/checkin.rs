@@ -86,6 +86,7 @@ fn host_payload(cfg: &Config, id: &Identity, nonce: &str, cert_sha256: Option<&s
         agent_url:        cfg.listen.public_url.as_deref().map(|u| u.trim().trim_end_matches('/').to_string()),
         cert_sha256:      cert_sha256.map(str::to_string),
         upgrade_mode:     Some(crate::upgrade::upgrade_mode().to_string()),
+        probe:            None,
         cmd_enabled:      None,
         ps_enabled:       None,
         cpu_usage:        None,

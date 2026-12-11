@@ -2,8 +2,9 @@
 //
 // The server's agent and proxy endpoints run in-process on 127.0.0.1; a real
 // scmproxy listener (TLS, its own self-signed certificate) relays to them.
-// The "agent" here builds and signs its requests as scmclient does.
-// docs/design/1.2.0-scmproxy.md, R1/R2/R4.
+// The "agent" here builds and signs its requests as scmclient does, and (1.2.2)
+// asks the server to vouch for the proxy's certificate.
+// docs/design/1.2.0-scmproxy.md, R1/R2/R4/R10.
 
 use axum::{Extension, Router};
 use scmcommon::crypto::sign_payload;
@@ -116,6 +117,7 @@ fn checkin_body(a: &Identity, id: i64) -> String {
         agent_url: None,
         cert_sha256: None,
         upgrade_mode: None,
+        probe: None,
         mem_total_mb: None, disk_used_gb: None, disk_total_gb: None, uptime_secs: None, containers: None,
     };
     signed(serde_json::to_string(&payload).unwrap(), a)
@@ -268,4 +270,93 @@ async fn the_self_signed_certificate_is_made_once_and_kept() {
         assert_eq!(mode, 0o600, "the key is owner-only");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: probe_body
+// The probe a registered agent sends to ask which certificate the proxy it
+// reaches serves (1.2.2, docs/design/1.2.0-scmproxy.md, R10): no system
+// information, `probe: true`, signed as scmclient signs it.
+// ─────────────────────────────────────────────────────────────────────────────
+fn probe_body(a: &Identity, id: i64, server_key: &str, nonce: &str) -> String {
+    let payload = UnsignedPayload {
+        id: id.to_string(), organization: "default".into(), hostname: String::new(),
+        ver: String::new(), ip: String::new(), os: String::new(), arch: String::new(),
+        timestamp: "0".into(), public_key: None, enrollment_token: None,
+        server_key: Some(server_key.to_string()), protocol: Some(1), nonce: Some(nonce.to_string()),
+        sent_at_ms: Some(next_sent_at_ms()), role: None, agent_url: None, cert_sha256: None,
+        upgrade_mode: None, probe: Some(true), cmd_enabled: None, ps_enabled: None,
+        cpu_usage: None, mem_used_mb: None, mem_total_mb: None, disk_used_gb: None,
+        disk_total_gb: None, uptime_secs: None, containers: None,
+    };
+    signed(serde_json::to_string(&payload).unwrap(), a)
+}
+
+#[tokio::test]
+async fn the_server_vouches_for_the_certificate_of_the_proxy_a_probe_came_through() {
+    use scmcommon::protocol::{check_binding, SignedResponse};
+    use scmcommon::trust::{check_trust, Trust};
+
+    let (pool, url) = server().await;
+    let (cfg, proxy_id, purl) = proxy(&pool, &url, "vouch", true, true, "").await;
+    // The proxy reports the certificate it serves agents at its check-in.
+    let (_, fp) = scmproxy::tls::server_config(&cfg).unwrap();
+    checkin::checkin(&cfg, &http(), Some(&fp)).await.unwrap();
+
+    // An agent registered through the proxy holds the server's key.
+    let a = agent("vouch");
+    let (status, reply) = post(&agent_http(), &format!("{purl}/send"), &checkin_body(&a, 0)).await;
+    assert_eq!(status, 200, "{reply}");
+    let system_id = reply["payload"]["id"].as_i64().unwrap();
+    let server_key = reply["payload"]["server_public_key"].as_str().unwrap().to_string();
+    assert!(reply["payload"]["features"].as_array().unwrap().contains(&json!("vouch")),
+            "a signed reply says the server vouches for its proxies");
+    let seen_before: Option<String> = sqlx::query_scalar("SELECT last_seen FROM systems WHERE id = ?")
+        .bind(system_id).fetch_one(&pool).await.unwrap();
+
+    // Through the proxy: a signed VOUCH with the proxy's own fingerprint.
+    let nonce = new_nonce();
+    let body = probe_body(&a, system_id, &server_key, &nonce);
+    let (status, reply) = post(&agent_http(), &format!("{purl}/send"), &body).await;
+    assert_eq!(status, 200, "{reply}");
+    let signed_reply: SignedResponse = serde_json::from_value(reply.clone()).unwrap();
+    assert_eq!(check_trust(Some(&server_key), &signed_reply), Trust::Verified, "signed by the server");
+    assert!(check_binding(&signed_reply.payload, &nonce, true).is_ok(), "answers this probe");
+    assert_eq!(reply["payload"]["command"], "VOUCH");
+    assert_eq!(reply["payload"]["proxy_cert_sha256"].as_str(), Some(fp.as_str()));
+    assert!(reply["payload"]["proxy"].as_str().is_some_and(|n| !n.is_empty()));
+
+    // The same probe again is a replay, and refused.
+    let (status, _) = post(&agent_http(), &format!("{purl}/send"), &body).await;
+    assert_eq!(status, 401, "a replayed probe");
+
+    // Directly, not through a proxy: VOUCH with no certificate.
+    let (status, reply) = post(&http(), &format!("{url}/send"), &probe_body(&a, system_id, &server_key, &new_nonce())).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["payload"]["command"], "VOUCH");
+    assert!(reply["payload"].get("proxy_cert_sha256").is_none(), "{reply}");
+
+    // A probe is not a heartbeat: the system is still behind the proxy and
+    // was not seen again.
+    let (via, seen_after): (Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT via_proxy_id, last_seen FROM systems WHERE id = ?")
+        .bind(system_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(via, Some(proxy_id));
+    assert_eq!(seen_after, seen_before);
+
+    // Only a registered agent probes, and only with its own key.
+    let (status, _) = post(&agent_http(), &format!("{purl}/send"), &probe_body(&a, 0, &server_key, &new_nonce())).await;
+    assert_eq!(status, 400, "an unregistered agent");
+    let (status, _) = post(&agent_http(), &format!("{purl}/send"),
+                           &probe_body(&agent("vouch-other"), system_id, &server_key, &new_nonce())).await;
+    assert_eq!(status, 401, "another agent's key");
+
+    // A proxy that has not reported its certificate: no fingerprint, but the
+    // reply names it.
+    sqlx::query("UPDATE proxies SET cert_sha256 = NULL WHERE id = ?").bind(proxy_id).execute(&pool).await.unwrap();
+    let (status, reply) = post(&agent_http(), &format!("{purl}/send"), &probe_body(&a, system_id, &server_key, &new_nonce())).await;
+    assert_eq!(status, 200, "{reply}");
+    assert!(reply["payload"].get("proxy_cert_sha256").is_none());
+    assert!(reply["payload"]["proxy"].is_string());
+    let _ = std::fs::remove_dir_all(cfg.state_dir());
 }

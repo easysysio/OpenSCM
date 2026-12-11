@@ -369,6 +369,10 @@ pub struct UnsignedPayload {
     /// a "service" proxy is offered an Upgrade button.
     #[serde(default)]
     pub upgrade_mode: Option<String>,
+    /// Agent only (1.2.2, R10): ask the server to vouch for the proxy this
+    /// request came through; answered with a signed VOUCH, nothing recorded.
+    #[serde(default)]
+    pub probe: Option<bool>,
     /// Whether the agent's config allows CMD (shell) and PS (PowerShell)
     /// commands — and so fix scripts of that kind. None from agents before
     /// 1.1.0. See docs/design/1.1.0-remediation.md.

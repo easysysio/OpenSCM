@@ -5,6 +5,7 @@
 // the server's reply (trust, binding, commands) and the tests, fixes and
 // upgrades it asks for. An identity carries over to a new server URL when the
 // server proves, by signing with the pinned key, that it is the same server.
+// The server can also vouch for an scmproxy's certificate (vouch, R10).
 // =============================================================================
 use tracing::{info, warn, error, debug};
 use std::fs;
@@ -551,6 +552,7 @@ async fn post_heartbeat(
         agent_url: None,
         cert_sha256: None,
         upgrade_mode: None,
+        probe:        None,
         cmd_enabled:  Some(config.client.cmd_enabled.unwrap_or(false)),
         ps_enabled:   Some(config.client.ps_enabled.unwrap_or(false)),
         cpu_usage:    sys.cpu_usage,
@@ -659,8 +661,10 @@ fn verify_response(
 // ─────────────────────────────────────────────────────────────────────────────
 pub fn reset_server_key(config: &Config) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
     let identity = load_or_create_identity(config)?;
-    // A new server may speak an older protocol; it is learned again too.
+    // A new server may speak an older protocol, or not vouch for proxies;
+    // both are learned again too.
     let _ = fs::remove_file(&identity.protocol_path);
+    let _ = fs::remove_file(vouch_marker(&identity.namespace));
     if identity.server_pub_path.exists() {
         fs::remove_file(&identity.server_pub_path)?;
         Ok(Some(identity.server_pub_path))
@@ -965,6 +969,11 @@ pub async fn send_system_info(
                 let _ = tokio::fs::write(&identity.protocol_path, PROTOCOL.to_string()).await;
                 info!("Server '{}' speaks agent protocol {}; replies are now bound to their request.", base_url, PROTOCOL);
             }
+            // Remember, from a verified reply only, that this server vouches
+            // for its proxies (R10), so the agent may ask it later.
+            if trust == Trust::Verified {
+                note_features(&identity.namespace, &signed_res.payload);
+            }
         }
         Err(why) => {
             error!("SECURITY ALERT: reply from '{}' refused: {}.", base_url, why);
@@ -973,6 +982,126 @@ pub async fn send_system_info(
     }
 
     dispatch_server_command(config, &identity, http_client, &result_url, &base_url, &signed_res.payload, &trust).await
+}
+
+
+// ============================================================
+// THE SERVER VOUCHES FOR ITS PROXY (docs/design/1.2.0-scmproxy.md, R10)
+// ============================================================
+
+// The marker that this namespace's server vouches for its proxies: written
+// from a verified reply listing "vouch" in `features` (servers from 1.2.2).
+fn vouch_marker(namespace: &str) -> PathBuf {
+    identity_dir().join(format!("server_{namespace}.vouch"))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// note_features — record or clear the vouch marker from a verified reply.
+// ─────────────────────────────────────────────────────────────────────────────
+fn note_features(namespace: &str, reply: &serde_json::Value) {
+    let vouches = reply.get("features").and_then(|f| f.as_array())
+        .is_some_and(|f| f.iter().any(|x| x.as_str() == Some("vouch")));
+    let marker = vouch_marker(namespace);
+    if vouches && !marker.exists() {
+        let _ = fs::write(&marker, "1");
+    } else if !vouches && marker.exists() {
+        let _ = fs::remove_file(&marker);
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// vouching_identity — the identity to probe with: this URL's, if registered
+// with a pinned server key that vouches; else the previous URL's (the one the
+// agent would keep, identity::previous), on the same terms. None: the agent
+// cannot ask, and the certificate stays refused.
+// ─────────────────────────────────────────────────────────────────────────────
+fn vouching_identity(config: &Config) -> Option<Identity> {
+    let ns = identity::url_namespace(&config.server.url);
+    let usable = |id: &Identity| id.current_id != "0" && id.server_pub_path.exists() && vouch_marker(&id.namespace).exists();
+    if let Ok(current) = identity::load_in(identity_dir(), &ns)
+        && usable(&current)
+    {
+        return Some(current);
+    }
+    let prev = identity::previous(identity_dir(), &ns)?;
+    identity::load_in(identity_dir(), &prev).ok().filter(usable)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// vouch — ask the server, through the proxy at the configured URL, which
+// certificate that proxy serves, and pin it if it is the one this connection
+// saw. Ok(None): the agent cannot ask (no pin wanted, not https, no server
+// key that vouches). Ok(Some(proxy name)): pinned. Err: refused, and why.
+// The probe carries the agent ID, the time and a nonce, no system
+// information; the reply must be signed by the pinned server key and repeat
+// the nonce, so neither a stranger nor a replay can choose the pin.
+// ─────────────────────────────────────────────────────────────────────────────
+pub async fn vouch(config: &Config) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let base_url = config.server.url.trim().trim_end_matches('/').to_string();
+    let host = crate::tlspin::url_host(&base_url);
+    if config.server.pin_certificate.as_deref().is_some_and(|p| !p.trim().is_empty())
+        || !base_url.starts_with("https://") || host.is_empty()
+    {
+        return Ok(None);
+    }
+    let Some(ident) = vouching_identity(config) else { return Ok(None) };
+    let pinned_key = fs::read_to_string(&ident.server_pub_path)?.trim().to_string();
+
+    let nonce = new_nonce();
+    let unsigned = UnsignedPayload {
+        id: ident.current_id.clone(),
+        organization: config.server.organization.clone(),
+        hostname: String::new(), ver: String::new(), ip: String::new(),
+        os: String::new(), arch: String::new(),
+        timestamp: jiff::Timestamp::now().as_second().to_string(),
+        public_key: None, enrollment_token: None,
+        server_key: Some(pinned_key.clone()),
+        protocol: Some(PROTOCOL),
+        nonce: Some(nonce.clone()),
+        sent_at_ms: Some(next_sent_at_ms()),
+        role: None, agent_url: None, cert_sha256: None, upgrade_mode: None,
+        probe: Some(true),
+        cmd_enabled: None, ps_enabled: None,
+        cpu_usage: None, mem_used_mb: None, mem_total_mb: None,
+        disk_used_gb: None, disk_total_gb: None, uptime_secs: None,
+        containers: None,
+    };
+    let signature = sign_payload(&unsigned, &ident.signing_key)?;
+    let request = SignedRequest { payload: unsigned, signature };
+
+    let (client, seen) = crate::tlspin::probe_client(std::time::Duration::from_secs(15))?;
+    let response = client.post(format!("{base_url}/send")).json(&request).send().await?;
+    if !response.status().is_success() {
+        return Err(format!("the server did not answer the probe ({}: {})",
+                           response.status(), server_error(response).await).into());
+    }
+    let reply: SignedResponse = response.json().await?;
+    if check_trust(Some(&pinned_key), &reply) != Trust::Verified {
+        error!("SECURITY ALERT: the answer about {}'s certificate is not signed by the pinned server key; refused.", host);
+        return Err("the answer is not signed by the pinned server key".into());
+    }
+    check_binding(&reply.payload, &nonce, true).map_err(|why| format!("the answer was refused: {why}"))?;
+    if reply.payload.get("command").and_then(|c| c.as_str()) != Some("VOUCH") {
+        return Err("the server did not vouch (it answered with something else)".into());
+    }
+    let proxy = reply.payload.get("proxy").and_then(|p| p.as_str()).unwrap_or("").to_string();
+    let Some(vouched) = reply.payload.get("proxy_cert_sha256").and_then(|f| f.as_str()) else {
+        return Err(if proxy.is_empty() {
+            format!("{host} is not an approved proxy of this server").into()
+        } else {
+            format!("the server does not know the certificate of proxy '{proxy}' yet (it reports it at its next check-in)").into()
+        });
+    };
+    let vouched: String = vouched.chars().filter(|c| *c != ':').collect::<String>().to_ascii_uppercase();
+    let saw = seen.lock().map_err(|_| "poisoned")?.clone().unwrap_or_default();
+    if saw != vouched {
+        error!("SECURITY ALERT: {} presented a certificate that is not the one the server vouches for \
+                (proxy '{}'); refused. Something on this network may be impersonating the proxy.", host, proxy);
+        return Err("the certificate is not the one the server vouches for".into());
+    }
+    crate::tlspin::save_vouched(identity_dir(), &host, &vouched)?;
+    info!("The server vouched for the certificate of {} (proxy '{}'); pinned it.", host, proxy);
+    Ok(Some(proxy))
 }
 
 

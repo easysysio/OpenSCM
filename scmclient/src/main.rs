@@ -307,6 +307,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         error!("Configuration error: {}", e);
         e
     })?;
+    // No pin set: a certificate the server vouched for earlier (R10).
+    let configured_pin = pin.is_some();
+    let pin = tlspin::startup_pin(pin, agent::identity_dir(), server_url);
     info!("Certificate    : {}", tlspin::describe(pin.as_ref(), server_url, agent::identity_dir()));
     info!("=============================================================");
 
@@ -326,8 +329,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // sessions every interval.
     // With server.pin_certificate set, its TLS check also accepts the pinned
     // certificate of a self-signed scmproxy (src/tlspin.rs).
-    let pinned = pin.is_some();
-    let http_client = tlspin::http_client(pin, agent::identity_dir(), Duration::from_secs(15))
+    let mut http_client = tlspin::http_client(pin, agent::identity_dir(), Duration::from_secs(15))
         .map_err(|e| {
             error!("Failed to build HTTP client: {}", e);
             e
@@ -338,13 +340,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         debug!("Starting heartbeat cycle");
 
-        match agent::send_system_info(&config, &http_client).await {
+        let mut outcome = agent::send_system_info(&config, &http_client).await;
+        // A certificate the agent does not trust, and no pin set: if this
+        // agent holds the server's key, the server may vouch for the proxy
+        // (R10). Pinned, the heartbeat is sent again at once.
+        let refused = matches!(&outcome, Err(e) if tlspin::is_refused_certificate(e.as_ref()));
+        let mut vouched = false;
+        if refused && !configured_pin {
+            match agent::vouch(&config).await {
+                Ok(Some(_)) => match tlspin::http_client(Some(tlspin::Pin::Vouched), agent::identity_dir(), Duration::from_secs(15)) {
+                    Ok(c) => {
+                        http_client = c;
+                        vouched = true;
+                        outcome = agent::send_system_info(&config, &http_client).await;
+                    }
+                    Err(e) => error!("Failed to build HTTP client: {}", e),
+                },
+                Ok(None) => {}
+                Err(e) => warn!("The server could not vouch for {}: {}", server_url, e),
+            }
+        }
+        match outcome {
             Ok(_)  => debug!("Heartbeat completed successfully"),
             Err(e) => {
                 warn!("Heartbeat failed: {}", e);
                 // A certificate no CA signed and no pin: most likely an
                 // scmproxy the agent was not told to trust. Said once a run.
-                if !pinned && !hinted && tlspin::is_unknown_issuer(e.as_ref()) {
+                if !configured_pin && !vouched && !hinted && tlspin::is_unknown_issuer(e.as_ref()) {
                     warn!("{}", tlspin::UNKNOWN_ISSUER_HINT);
                     hinted = true;
                 }

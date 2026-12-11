@@ -113,6 +113,12 @@ pub struct UnsignedPayload {
     /// the agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upgrade_mode: Option<String>,
+    /// Agent only (1.2.2, R10): a request that asks the server to vouch for
+    /// the proxy it came through, sent before the agent trusts that proxy's
+    /// certificate. It carries no system information; the server answers
+    /// with a signed VOUCH and records nothing else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe: Option<bool>,
     /// This agent's cmd_enabled / ps_enabled, so the server knows which fix
     /// scripts it may offer (1.1.0, docs/design/1.1.0-remediation.md). The
     /// agent still checks its own config before running any fix.

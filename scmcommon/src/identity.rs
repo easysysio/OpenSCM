@@ -129,12 +129,13 @@ pub fn previous(key_dir: &Path, current_ns: &str) -> Option<String> {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // adopt — copy the identity of namespace `from` to namespace `to`
-// (ID, keypair, pinned server key, protocol marker), replacing what `to` had.
+// (ID, keypair, pinned server key, protocol and vouch markers), replacing
+// what `to` had.
 // The source is left in place, so switching the URL back still works.
 // ─────────────────────────────────────────────────────────────────────────────
 pub fn adopt(key_dir: &Path, from: &str, to: &str) -> Result<(), Box<dyn std::error::Error>> {
     for (prefix, ext) in [("client", "id"), ("client", "key"), ("client", "pub"),
-                          ("server", "pub"), ("server", "protocol")] {
+                          ("server", "pub"), ("server", "protocol"), ("server", "vouch")] {
         let src = key_dir.join(format!("{prefix}_{from}.{ext}"));
         let dst = key_dir.join(format!("{prefix}_{to}.{ext}"));
         if !src.exists() {
