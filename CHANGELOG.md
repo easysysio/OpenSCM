@@ -6,6 +6,10 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+---
+
+## [1.2.1] - 2026-12-11
+
 ### Added
 - **`scmclient --pin`, and pins that follow `--url`.** `scmclient --pin <fingerprint>` sets `[server] pin_certificate` (`first-use` and `none` work too), so `scmclient --url https://proxy.dmz:8443 --pin 39:F7:…` moves an agent behind an scmproxy in one command. `--url` to another host or port now clears a fingerprint pin and says so, so moving an agent back to the server cannot fail on a leftover scmproxy pin; `first-use` is kept, as it pins per host already. Both are checked before anything is saved. On Windows a cleared pin also removes the `PinCertificate` registry value. (docs/design/1.2.0-scmproxy.md, R9 part 6.)
 
