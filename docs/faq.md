@@ -40,8 +40,9 @@
     gives it HTTPS, usually with a CA-signed certificate; agents need nothing
     special for it. **scmproxy** sits at the edge of a network zone that
     cannot reach the server and relays that zone's agents; it uses its own
-    self-signed certificate, which agents accept only with `pin_certificate`
-    (or give it a CA-signed certificate). See
+    self-signed certificate, which agents accept with `pin_certificate`, or,
+    from 1.2.2, because the server vouches for it (or give it a CA-signed
+    certificate). See
     [Not the same as a reverse proxy](guide/proxies.md).
 
 ??? question "Do I need an internet connection to run OpenSCM?"
@@ -104,7 +105,9 @@
     5. If the agent reports through an scmproxy: check the scmproxy is approved
        under **Systems → Proxies**, and that the agent's `pin_certificate`
        matches the fingerprint shown there (`scmclient --pin <fingerprint>`
-       sets it; the agent's start banner shows what it trusts; see
+       sets it; from 1.2.2 an agent that has checked in with a 1.2.2 server
+       can do without, as the server vouches for the proxy; the agent's
+       start banner shows what it trusts; see
        [Proxy troubleshooting](guide/proxies.md#troubleshooting))
 
 ??? question "I forgot the admin password. How do I reset it?"

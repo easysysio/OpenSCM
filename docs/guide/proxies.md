@@ -156,6 +156,12 @@ sudo systemctl restart scmclient
 The agent keeps its identity and system ID: the server recognises it through
 the proxy. In **Systems**, its row now shows a **via *proxy name*** badge.
 
+From 1.2.2, `--pin` can be left out: `sudo scmclient --url
+https://proxy.dmz.example.com:8443` is enough, because the server
+[vouches for the proxy's certificate](#vouched-by-the-server). This needs
+server and agent 1.2.2, and the agent must have checked in once with the
+1.2.2 server (directly or through any proxy) before it moves.
+
 To move it back, point it at the server; changing the URL clears a
 fingerprint pin, so no leftover pin gets in the way:
 
@@ -181,6 +187,36 @@ A setting outside `[server]` is ignored with a warning.
 ### Trusting the proxy's certificate
 
 The proxy's own certificate is self-signed, which agents refuse by default.
+There are two ways an agent comes to trust it: the server vouches for it, or
+you pin it.
+
+#### Vouched by the server
+
+From 1.2.2, an agent that already knows your server needs no pin. You
+approved the proxy on the server, and the agent trusts the server, so the
+server can tell the agent which certificate its proxy serves:
+
+1. The agent connects to the proxy, sees a certificate it does not trust,
+   and asks the server, through the proxy, which certificate that proxy
+   serves. The question carries only the agent's ID, the time and a nonce,
+   no system information.
+2. The server answers only for an approved proxy that has reported its
+   certificate, signed with its own key.
+3. The agent pins the certificate only if the answer is signed by the server
+   key it already holds, answers this question, and names the certificate it
+   actually saw. It logs `The server vouched for the certificate of <host> (proxy
+   '<name>'); pinned it.` and checks in. Anything else is refused with a
+   security alert.
+
+When the proxy's certificate is renewed, the proxy reports the new one at its
+next check-in, and agents ask again and follow it. This works only for
+agents without `pin_certificate`: a pin you set is never changed.
+
+A brand-new agent does not hold the server's key yet, so it cannot verify the
+answer: it needs a pin, which the install command already includes.
+
+#### Pinning it yourself
+
 `server.pin_certificate` (Windows: registry value `PinCertificate` beside the
 agent's other settings) tells the agent what else to accept:
 
@@ -350,6 +386,7 @@ fingerprint, or list the names they use under `listen.names`.
 | Agents get `503` from the proxy | The proxy has no identity from the server yet: it is still enrolling. |
 | Agents get `502` from the proxy | The proxy cannot reach the server. Check the firewall and `server.url`. |
 | An agent refuses the proxy's certificate | `pin_certificate` is unset or holds another fingerprint. Run `scmclient --pin <fingerprint>` with the one on **Systems → Proxies**, or `scmclient --reset-proxy-cert` for a first-use pin. |
+| An agent without a pin is not vouched for | The server or agent is older than 1.2.2, the agent has not checked in with a 1.2.2 server yet, or the proxy is not approved or has not reported its certificate. Pin it with `scmclient --pin` instead. A security alert about a vouched certificate means the certificate the agent saw is not the one the proxy reported: something else answered at the proxy's address. |
 | **Add agent** is greyed out | The proxy is not approved yet, has not reported its certificate (scmproxy before 1.2.1), or has no URL: set `listen.public_url` or the URL on **Systems → Proxies**. |
 | A proxy upgrade does not take effect | See `/var/log/openscm/scmproxy.log`: the root step logs why it refused. A proxy not run by the packaged service cannot upgrade itself. |
 | The proxy refuses the server's certificate | The proxy trusts public CAs only. Give the server a publicly trusted certificate. |

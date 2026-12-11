@@ -139,7 +139,9 @@ curl -fsSL https://repo.openscm.io/install.sh | sh -s -- \
 ```
 
 An existing agent moves behind it with
-`sudo scmclient --url https://proxy.example.com:8443 --pin 3A:F1:…:9C`.
+`sudo scmclient --url https://proxy.example.com:8443 --pin 3A:F1:…:9C`
+(the `--pin` can be left out once it has checked in with the server: the
+server vouches for its proxies' certificates).
 A proxy installed from the package is upgraded from the dashboard
 (**Systems → Proxies → Upgrade**). A container image is published as
 `openscm/scmproxy`. The full setup, certificate pinning and troubleshooting
