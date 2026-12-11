@@ -32,8 +32,17 @@
     a DMZ, OT or lab network, a branch office — that the agents can reach and
     that can reach the server. The agents report through it, and the only
     firewall opening needed is proxy → server. The proxy forwards each request
-    unchanged: the server still verifies every agent's own signature, so a
-    proxy cannot forge or alter results. See [Proxies](guide/proxies.md).
+    unchanged: the server still verifies every agent's own signature, so an
+    scmproxy cannot forge or alter results. See [Proxies](guide/proxies.md).
+
+??? question "Is scmproxy the same as the reverse proxy in front of the server?"
+    No. The **reverse proxy** (nginx, Caddy) sits in front of the server and
+    gives it HTTPS, usually with a CA-signed certificate; agents need nothing
+    special for it. **scmproxy** sits at the edge of a network zone that
+    cannot reach the server and relays that zone's agents; it uses its own
+    self-signed certificate, which agents accept only with `pin_certificate`
+    (or give it a CA-signed certificate). See
+    [Not the same as a reverse proxy](guide/proxies.md).
 
 ??? question "Do I need an internet connection to run OpenSCM?"
     No. OpenSCM is fully self-hosted. The server and agents communicate only with
@@ -92,9 +101,9 @@
     2. Ensure the server is reachable from the agent's network
     3. Check agent logs: `sudo journalctl -u scmclient -f`
     4. Confirm the server port (default `8000`) is not blocked by a firewall
-    5. If the agent reports through a proxy: check the proxy is approved under
-       **Systems → Proxies**, and that the agent's `pin_certificate` matches the
-       fingerprint the proxy logs (see
+    5. If the agent reports through an scmproxy: check the scmproxy is approved
+       under **Systems → Proxies**, and that the agent's `pin_certificate`
+       matches the fingerprint the scmproxy logs (see
        [Proxy troubleshooting](guide/proxies.md#troubleshooting))
 
 ??? question "I forgot the admin password. How do I reset it?"

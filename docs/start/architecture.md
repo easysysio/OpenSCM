@@ -73,7 +73,9 @@ vectors.
 ## Proxies (scmproxy)
 
 Agents in a network zone with no route to the server can report through
-**scmproxy**, a relay at the edge of that zone (from 1.2.0). The proxy is built
+**scmproxy**, a relay at the edge of that zone (from 1.2.0). It is not the
+reverse proxy above, which gives the server HTTPS; scmproxy connects to the
+server through it like any agent. The proxy is built
 so that putting it in the path adds no new party the agents or the server must
 trust with their data.
 
@@ -105,7 +107,7 @@ The proxy connects **out** to the server's normal HTTPS URL. Nothing connects
 into the zone, so the only firewall rule needed is proxy → server.
 
 ### :material-certificate: Pinned Proxy Certificate
-The proxy serves agents over TLS with a self-signed certificate. Agents accept
+scmproxy serves agents over TLS with a self-signed certificate. Agents accept
 it only when told to with `pin_certificate`: either the fingerprint the proxy
 logs at start, or `first-use`, which trusts the first certificate seen and
 refuses any other after. A CA-signed certificate works without a pin.

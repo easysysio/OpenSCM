@@ -1,6 +1,6 @@
 # Proxies (scmproxy)
 
-A **proxy** lets agents in a network zone that cannot reach the OpenSCM
+A **proxy** (`scmproxy`) lets agents in a network zone that cannot reach the OpenSCM
 server — a DMZ, an OT or lab network, a branch office — report through one
 host at the edge of that zone. Agents connect to the proxy; the proxy makes
 the only connection to the server.
@@ -22,6 +22,19 @@ that).
 
 Proxies are available from 1.2.0 on Linux x86_64 and ARM64, as packages and
 as a container image.
+
+!!! info "Not the same as a reverse proxy"
+    OpenSCM uses two different kinds of proxy, for different jobs:
+
+    | | **Reverse proxy** (nginx, Caddy) | **scmproxy** (this page) |
+    | :--- | :--- | :--- |
+    | Where | In front of the server, usually on its host | At the edge of a network zone that cannot reach the server |
+    | What for | HTTPS for the server — OpenSCM has no TLS of its own | Relaying the agents of that zone |
+    | Certificate | Yours, normally CA-signed (Caddy gets one automatically) | Self-signed, made by scmproxy on first start |
+    | Agents need `pin_certificate` | No | Yes, unless you give scmproxy a CA-signed certificate |
+
+    The two work together: an scmproxy connects to the server's normal HTTPS
+    URL, through your reverse proxy like any agent.
 
 ---
 

@@ -557,7 +557,7 @@ pod in rotation while a rolling deploy runs migrations on the new one.
     reason a page costs ~290 KB instead of ~4.8 MB. Both depend on headers
     surviving your reverse proxy:
 
-    - Forward the client's `Accept-Encoding` header. Some proxy configurations
+    - Forward the client's `Accept-Encoding` header. Some reverse proxy configurations
       clear it, which silently disables compression.
     - Don't strip `ETag` or `Cache-Control` from responses, or every navigation
       re-downloads the full asset set.
@@ -572,7 +572,7 @@ pod in rotation while a rolling deploy runs migrations on the new one.
     also sends `Strict-Transport-Security` (one year) once the **App URL**
     under Settings starts with `https://`. Your reverse proxy doesn't need to
     add them. If it adds its own `Content-Security-Policy`, the browser
-    enforces both, and a stricter proxy policy can break pages.
+    enforces both, and a stricter reverse proxy policy can break pages.
 
 !!! note "Both endpoints bypass the init-guard"
     Unlike every other route on the server, `/health` and `/ready` answer

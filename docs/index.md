@@ -56,7 +56,7 @@
     ---
     Agents in a **DMZ, OT network or branch office** report through
     **scmproxy**, one host at the edge of the zone, over one firewall
-    opening. The proxy relays, but cannot forge or alter a result.
+    opening. scmproxy relays, but cannot forge or alter a result.
 
 -   :material-file-document-check:{ .lg .middle } __Audit-Ready Reporting__
     ---

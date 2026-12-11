@@ -152,7 +152,7 @@ filtered rows (see below). Changing the filter clears the current selection.
 
 ### Systems Behind a Proxy
 
-A system whose agent last checked in through a [proxy](proxies.md) shows a blue
+A system whose agent last checked in through an [scmproxy](proxies.md) shows a blue
 **via *proxy name*** badge next to its name. Once any system uses a proxy, a
 **Connection** list appears beside the Online/Offline one:
 

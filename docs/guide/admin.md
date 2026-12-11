@@ -203,7 +203,7 @@ these take effect **immediately**, without waiting for the session to expire:
 !!! note "Secure cookies"
     The session cookie is marked **Secure** (sent only over HTTPS) when the
     **App URL** under **Settings → Email** starts with `https://`.
-    Set it if you serve OpenSCM over HTTPS, including behind a proxy.
+    Set it if you serve OpenSCM over HTTPS, including behind a reverse proxy.
 
 ### Failed sign-in limits
 
@@ -226,11 +226,11 @@ organization; an address lock in the platform's log.
 Counts are kept in memory: restarting the server clears every count and
 every lock. To unlock an account early, restart the server.
 
-!!! warning "Behind a proxy, check the trusted proxies"
+!!! warning "Behind a reverse proxy, check the trusted proxies"
     The address limit relies on knowing the visitor's real address. Behind a
-    proxy or CDN on a public address, add it to `trusted_proxies` (see
-    [Configuration](../start/configuration.md#behind-a-proxy-or-cdn)), or all
-    visitors share the proxy's address and one limit.
+    reverse proxy or CDN on a public address, add it to `trusted_proxies` (see
+    [Configuration](../start/configuration.md#behind-a-reverse-proxy-or-cdn)),
+    or all visitors share its address and one limit.
 
 ---
 

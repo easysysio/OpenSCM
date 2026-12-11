@@ -42,7 +42,7 @@ Manage users, roles, and server settings including compliance thresholds and off
 New to OpenSCM? Follow this order to get your first compliance scan running:
 
 1. **Install the agent** — deploy `scmclient` on the systems you want to monitor
-   (agents that cannot reach the server report through a [proxy](proxies.md))
+   (agents that cannot reach the server report through an [scmproxy](proxies.md))
 2. **Approve systems** — go to [Systems](systems.md) and approve pending endpoints
 3. **Assign groups** — organize systems into logical [System Groups](systems.md)
 4. **Define tests** — create [Compliance Tests](tests.md) for what you want to check
