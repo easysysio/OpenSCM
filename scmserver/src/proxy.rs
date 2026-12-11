@@ -8,7 +8,9 @@
 // does not approve it — and only an Admin approves or deletes one.
 // docs/design/1.2.0-scmproxy.md (R2, R6). From 1.2.1 it also keeps what a
 // proxy reports about how agents reach it (R9 part 1), for the install
-// command on Systems → New System.
+// command on Systems → New System, and an Admin can upgrade a proxy run as
+// the packaged service from Systems → Proxies (R8): the check-in reply then
+// carries UPGRADE, handed out with the agents' retry rules.
 // =============================================================================
 
 use axum::extract::{Extension, Path, Query};
@@ -287,7 +289,7 @@ async fn heartbeat(
     if let Err(e) = sqlx::query(
         "UPDATE proxies SET name = ?, ver = ?, ip = ?, os = ?, arch = ?, agent_server_key = ?,
                 cert_sha256 = COALESCE(?, cert_sha256), agent_url = COALESCE(?, agent_url),
-                last_seen = CURRENT_TIMESTAMP
+                upgrade_mode = ?, last_seen = CURRENT_TIMESTAMP
           WHERE id = ? AND tenant_id = ?",
     )
     .bind(&payload.hostname)
@@ -298,6 +300,7 @@ async fn heartbeat(
     .bind(&payload.server_key)
     .bind(&cert)
     .bind(&agent_url)
+    .bind(normalize_upgrade_mode(payload.upgrade_mode.as_deref()))
     .bind(id)
     .bind(tenant_id)
     .execute(pool)
@@ -308,12 +311,120 @@ async fn heartbeat(
     }
 
     let mut reply = serde_json::json!({ "status": status, "command": "NONE" });
+    if status == "active"
+        && let Some(pkg) = queued_upgrade(pool, tenant_id, id, payload).await
+    {
+        info!("UPGRADE dispatched to proxy ID {} (v{} → v{}).", id, payload.ver, pkg.version);
+        reply["command"] = serde_json::json!("UPGRADE");
+        reply["upgrade_url"] = serde_json::json!(pkg.url);
+        reply["upgrade_sha256"] = serde_json::json!(pkg.sha256);
+        reply["upgrade_version"] = serde_json::json!(pkg.version);
+    }
     if payload.public_key.is_some()
         && let Some(k) = active_server_key(pool, tenant_id).await
     {
         reply["server_public_key"] = serde_json::json!(k);
     }
     signed(pool, tenant_id, reply, payload).await
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: normalize_upgrade_mode
+// What a proxy says about how it is upgraded: "service", "container" or
+// "manual". Anything else (and older proxies, which say nothing) is "manual",
+// so only a proxy that says it can replace itself gets an Upgrade button.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn normalize_upgrade_mode(mode: Option<&str>) -> &'static str {
+    match mode.map(str::trim) {
+        Some("service") => "service",
+        Some("container") => "container",
+        _ => "manual",
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: available_proxy_upgrade
+// The bundled scmproxy a proxy can be upgraded to, or None: a package for its
+// platform (scmproxy is Linux only) with a strictly newer version.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn available_proxy_upgrade(
+    pkgs: &std::collections::HashMap<String, crate::models::AgentPackage>,
+    ver: &str,
+    arch: &str,
+) -> Option<crate::models::AgentPackage> {
+    let pkg = pkgs.get(&format!("{}-linux", arch.trim()))?;
+    let current = semver::Version::parse(ver.trim()).ok()?;
+    let available = semver::Version::parse(&pkg.version).ok()?;
+    (available > current).then(|| pkg.clone())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: queued_upgrade
+// The package to hand a checking-in proxy, if an upgrade is queued for it.
+// The agents' rules (client.rs): the queue entry stays until the proxy
+// reports a version that needs no upgrade; it is handed out again at most
+// once per UPGRADE_RETRY_SECS and dropped after UPGRADE_MAX_ATTEMPTS. Only a
+// proxy run as the packaged service is sent one.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn queued_upgrade(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    id: i64,
+    payload: &UnsignedPayload,
+) -> Option<crate::models::AgentPackage> {
+    use crate::client::{UPGRADE_MAX_ATTEMPTS, UPGRADE_RETRY_SECS};
+    let queued: Option<(Option<i64>, i64)> = sqlx::query_as(
+        "SELECT CAST(strftime('%s', 'now') AS INTEGER) - CAST(strftime('%s', upgrade_dispatched_at) AS INTEGER),
+                upgrade_attempts
+           FROM proxies
+          WHERE id = ? AND tenant_id = ? AND upgrade_queued_at IS NOT NULL",
+    )
+    .bind(id)
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+    .unwrap_or_else(|e| { error!("Failed to read proxy {}'s queued upgrade: {}", id, e); None });
+    let (since_secs, attempts) = queued?;
+
+    let clear = || async {
+        sqlx::query(
+            "UPDATE proxies SET upgrade_version = NULL, upgrade_queued_at = NULL,
+                    upgrade_dispatched_at = NULL, upgrade_attempts = 0
+              WHERE id = ? AND tenant_id = ?",
+        )
+        .bind(id).bind(tenant_id).execute(pool).await.ok();
+    };
+    let pkgs = crate::agents::load_proxy_packages(pool).await;
+    let Some(pkg) = available_proxy_upgrade(&pkgs, &payload.ver, &payload.arch) else {
+        if attempts > 0 {
+            info!("Proxy ID {} reports v{}: queued upgrade complete.", id, payload.ver);
+        }
+        clear().await;
+        return None;
+    };
+    if normalize_upgrade_mode(payload.upgrade_mode.as_deref()) != "service" {
+        warn!("Proxy ID {} no longer runs as the packaged service; dropping its queued upgrade.", id);
+        clear().await;
+        return None;
+    }
+    if attempts >= UPGRADE_MAX_ATTEMPTS {
+        warn!(
+            "Proxy ID {} still on v{} after {} upgrade attempts; dropping the queued upgrade. \
+             Check the proxy's log, then queue it again or upgrade the package by hand.",
+            id, payload.ver, attempts
+        );
+        clear().await;
+        return None;
+    }
+    if since_secs.is_some_and(|s| s < UPGRADE_RETRY_SECS) {
+        return None; // handed out recently; give that attempt time
+    }
+    sqlx::query(
+        "UPDATE proxies SET upgrade_dispatched_at = CURRENT_TIMESTAMP, upgrade_attempts = upgrade_attempts + 1
+          WHERE id = ? AND tenant_id = ?",
+    )
+    .bind(id).bind(tenant_id).execute(pool).await.ok();
+    Some(pkg)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -453,6 +564,14 @@ pub struct ProxyRow {
     pub agent_url: Option<String>,
     /// Whether agent_url is an Admin's (true) or reported (false).
     pub agent_url_by_admin: bool,
+    pub arch: Option<String>,
+    /// "service", "container" or "manual" (1.2.1, R8).
+    pub upgrade_mode: String,
+    /// Whether an upgrade is queued (handed out at the next check-in).
+    pub upgrade_queued: bool,
+    /// The bundled scmproxy version it can be upgraded to, if any.
+    #[sqlx(skip)]
+    pub upgrade_to: Option<String>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -468,7 +587,7 @@ pub async fn load_proxies(pool: &SqlitePool, tenant_id: &str) -> Result<Vec<Prox
     .fetch_one(pool)
     .await
     .unwrap_or(60);
-    sqlx::query_as::<_, ProxyRow>(
+    let mut rows = sqlx::query_as::<_, ProxyRow>(
         "SELECT p.id, p.name, p.ver, p.ip, p.os, p.status,
                 COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', p.created_date), '') AS created_date,
                 COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', p.last_seen), '')    AS last_seen,
@@ -480,7 +599,9 @@ pub async fn load_proxies(pool: &SqlitePool, tenant_id: &str) -> Result<Vec<Prox
                   WHERE s.tenant_id = p.tenant_id AND s.via_proxy_id = p.id) AS agents,
                 p.cert_sha256,
                 COALESCE(NULLIF(p.agent_url_admin, ''), p.agent_url) AS agent_url,
-                (COALESCE(p.agent_url_admin, '') <> '') AS agent_url_by_admin
+                (COALESCE(p.agent_url_admin, '') <> '') AS agent_url_by_admin,
+                p.arch, COALESCE(p.upgrade_mode, 'manual') AS upgrade_mode,
+                (p.upgrade_queued_at IS NOT NULL) AS upgrade_queued
            FROM proxies p
           WHERE p.tenant_id = ?
           ORDER BY (p.status = 'pending') DESC, p.name COLLATE NOCASE ASC",
@@ -488,7 +609,13 @@ pub async fn load_proxies(pool: &SqlitePool, tenant_id: &str) -> Result<Vec<Prox
     .bind(threshold_min * 60)
     .bind(tenant_id)
     .fetch_all(pool)
-    .await
+    .await?;
+    let pkgs = crate::agents::load_proxy_packages(pool).await;
+    for r in rows.iter_mut() {
+        r.upgrade_to = available_proxy_upgrade(&pkgs, r.ver.as_deref().unwrap_or(""), r.arch.as_deref().unwrap_or(""))
+            .map(|p| p.version);
+    }
+    Ok(rows)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -559,6 +686,74 @@ pub async fn proxies_approve(
             Redirect::to("/systems/proxies?error_message=Error%20approving%20the%20proxy.").into_response()
         }
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /systems/proxies/upgrade/{id}
+// Queue an upgrade of an active proxy run as the packaged service to the
+// bundled scmproxy; it is handed out at the proxy's next check-in. Role:
+// Admin, as approving one. Audited as proxy.upgrade.
+// ─────────────────────────────────────────────────────────────────────────────
+pub async fn proxies_upgrade(
+    auth: AuthSession,
+    Path(id): Path<i64>,
+    Extension(pool): Extension<SqlitePool>,
+    ip: ClientIp,
+) -> impl IntoResponse {
+    if let Some(redir) = auth::authorize(&auth.role, UserRole::Admin) {
+        return redir;
+    }
+    let fail = |m: &str| Redirect::to(&format!("/systems/proxies?error_message={}", urlencoding::encode(m))).into_response();
+    // status, ver, arch, upgrade_mode, name
+    type UpgradeRow = (String, Option<String>, Option<String>, Option<String>, Option<String>);
+    let row: Option<UpgradeRow> = match sqlx::query_as(
+        "SELECT status, ver, arch, upgrade_mode, name FROM proxies WHERE id = ? AND tenant_id = ?",
+    )
+    .bind(id)
+    .bind(&auth.tenant_id)
+    .fetch_optional(&pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            error!("Failed to load proxy {} to upgrade: {}", id, e);
+            return fail("Error queuing the upgrade.");
+        }
+    };
+    let Some((status, ver, arch, mode, name)) = row else {
+        return fail("No proxy with that ID.");
+    };
+    if status != "active" {
+        return fail("Approve the proxy before upgrading it.");
+    }
+    if normalize_upgrade_mode(mode.as_deref()) != "service" {
+        return fail("This proxy cannot upgrade itself: update its package or container image.");
+    }
+    let pkgs = crate::agents::load_proxy_packages(&pool).await;
+    let Some(pkg) = available_proxy_upgrade(&pkgs, ver.as_deref().unwrap_or(""), arch.as_deref().unwrap_or("")) else {
+        return fail("No newer scmproxy is bundled for this proxy.");
+    };
+    let done = sqlx::query(
+        "UPDATE proxies SET upgrade_version = ?, upgrade_queued_at = CURRENT_TIMESTAMP,
+                upgrade_dispatched_at = NULL, upgrade_attempts = 0
+          WHERE id = ? AND tenant_id = ?",
+    )
+    .bind(&pkg.version)
+    .bind(id)
+    .bind(&auth.tenant_id)
+    .execute(&pool)
+    .await;
+    if let Err(e) = done {
+        error!("Failed to queue the upgrade of proxy {}: {}", id, e);
+        return fail("Error queuing the upgrade.");
+    }
+    info!("Upgrade of proxy ID {} to v{} queued by '{}'.", id, pkg.version, auth.username);
+    crate::audit::record(
+        &pool, &auth.tenant_id, Some(&auth), Some(ip.as_str()),
+        "proxy.upgrade", Some("proxy"), Some(&id.to_string()),
+        Some(serde_json::json!({"name": name, "from": ver, "to": pkg.version})),
+    ).await;
+    Redirect::to("/systems/proxies").into_response()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

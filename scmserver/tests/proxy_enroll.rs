@@ -296,3 +296,86 @@ async fn an_admins_agent_url_wins_and_only_ready_active_proxies_are_install_choi
     let p = proxy_row(&pool).await;
     assert_eq!((p.agent_url.as_deref(), p.agent_url_by_admin), (Some("https://reported.example.com:8443"), false));
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1.2.1, R8: an Admin upgrades a proxy run as the packaged service.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn queue_upgrade(pool: &SqlitePool, role: &str, id: i64) {
+    let _ = scmserver::proxy::proxies_upgrade(session(role), Path(id), Extension(pool.clone()),
+                                               ClientIp("10.0.0.1".into())).await.into_response();
+}
+
+#[tokio::test]
+async fn only_an_admin_upgrades_an_active_service_proxy_to_a_newer_bundled_one() {
+    let pool = db().await;
+    let id = enroll(&pool).await;
+    sqlx::query("INSERT INTO proxy_packages (platform, version, sha256, url) VALUES ('x86_64-linux', '1.2.5', 'ab', '/agents/scmproxy-x86_64-linux')")
+        .execute(&pool).await.unwrap();
+    let queued = || async { count(&pool, "SELECT COUNT(*) FROM proxies WHERE upgrade_queued_at IS NOT NULL").await };
+
+    // Pending: refused.
+    queue_upgrade(&pool, "admin", id).await;
+    assert_eq!(queued().await, 0, "a pending proxy is not upgraded");
+    let _ = scmserver::proxy::proxies_approve(session("admin"), Path(id), Extension(pool.clone()),
+                                               ClientIp("10.0.0.1".into())).await.into_response();
+
+    // An older proxy says nothing about how it is upgraded: no button, refused.
+    assert_eq!(call(&pool, "/proxy/send", &checkin(&id.to_string(), "n-1", now_ms() + 10), &proxy_key()).await.0, StatusCode::OK);
+    let p = proxy_row(&pool).await;
+    assert_eq!((p.upgrade_mode.as_str(), p.upgrade_to.as_deref()), ("manual", Some("1.2.5")));
+    queue_upgrade(&pool, "admin", id).await;
+    assert_eq!(queued().await, 0, "a manual proxy is not sent an upgrade");
+
+    // A container: shown, still refused.
+    let mut hb = checkin(&id.to_string(), "n-2", now_ms() + 20);
+    hb["upgrade_mode"] = json!("container");
+    call(&pool, "/proxy/send", &hb, &proxy_key()).await;
+    assert_eq!(proxy_row(&pool).await.upgrade_mode, "container");
+    queue_upgrade(&pool, "admin", id).await;
+    assert_eq!(queued().await, 0);
+
+    // The packaged service: an Editor cannot, an Admin can (audited).
+    let mut hb = checkin(&id.to_string(), "n-3", now_ms() + 30);
+    hb["upgrade_mode"] = json!("service");
+    call(&pool, "/proxy/send", &hb, &proxy_key()).await;
+    queue_upgrade(&pool, "editor", id).await;
+    assert_eq!(queued().await, 0, "an Editor cannot upgrade a proxy");
+    queue_upgrade(&pool, "admin", id).await;
+    assert_eq!(queued().await, 1);
+    assert!(proxy_row(&pool).await.upgrade_queued);
+    assert_eq!(count(&pool, "SELECT COUNT(*) FROM audit_log WHERE action = 'proxy.upgrade'").await, 1);
+
+    // The next check-in carries UPGRADE, signed and bound like any reply.
+    let mut hb = checkin(&id.to_string(), "n-4", now_ms() + 40);
+    hb["upgrade_mode"] = json!("service");
+    let (s, body) = call(&pool, "/proxy/send", &hb, &proxy_key()).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["payload"]["command"], json!("UPGRADE"));
+    assert_eq!(body["payload"]["upgrade_version"], json!("1.2.5"));
+    assert_eq!(body["payload"]["upgrade_url"], json!("/agents/scmproxy-x86_64-linux"));
+    assert_eq!(body["payload"]["nonce"], json!("n-4"));
+
+    // Not newer than what the proxy runs: nothing to offer, the queue clears.
+    let mut hb = checkin(&id.to_string(), "n-5", now_ms() + 50);
+    hb["ver"] = json!("1.2.5");
+    hb["upgrade_mode"] = json!("service");
+    let (_, body) = call(&pool, "/proxy/send", &hb, &proxy_key()).await;
+    assert_eq!(body["payload"]["command"], json!("NONE"));
+    assert_eq!(queued().await, 0);
+    assert_eq!(proxy_row(&pool).await.upgrade_to, None);
+}
+
+#[tokio::test]
+async fn a_queued_proxy_upgrade_is_dropped_after_the_agents_attempt_limit() {
+    let pool = db().await;
+    let id = enroll(&pool).await;
+    sqlx::query("UPDATE proxies SET status = 'active', upgrade_version = '1.2.5', upgrade_queued_at = CURRENT_TIMESTAMP, upgrade_attempts = ?")
+        .bind(scmserver::client::UPGRADE_MAX_ATTEMPTS).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO proxy_packages (platform, version, sha256, url) VALUES ('x86_64-linux', '1.2.5', 'ab', '/agents/scmproxy-x86_64-linux')")
+        .execute(&pool).await.unwrap();
+    let mut hb = checkin(&id.to_string(), "n-1", now_ms() + 10);
+    hb["upgrade_mode"] = json!("service");
+    let (_, body) = call(&pool, "/proxy/send", &hb, &proxy_key()).await;
+    assert_eq!(body["payload"]["command"], json!("NONE"));
+    assert_eq!(count(&pool, "SELECT COUNT(*) FROM proxies WHERE upgrade_queued_at IS NOT NULL").await, 0);
+}

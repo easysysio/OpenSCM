@@ -21,6 +21,10 @@ COPY scmproxy /usr/bin/scmproxy
 COPY --chown=65532:65532 rootfs/ /
 USER 65532:65532
 
+# Tells the server this proxy is upgraded by pulling a new image: it shows
+# "update the image" instead of an Upgrade button (1.2.1).
+ENV SCMPROXY_UPGRADE=container
+
 # The config is mounted read-only at /etc/openscm/scmproxy.config (see
 # docker-compose.yml); it needs at least [server] url.
 EXPOSE 8443

@@ -503,6 +503,7 @@ pub fn create_core_router(state: AppState, cookie_key: axum_extra::extract::cook
         .route("/systems/proxies/approve/{id}", post(proxy::proxies_approve))
         .route("/systems/proxies/delete/{id}", post(proxy::proxies_delete))
         .route("/systems/proxies/agent_url/{id}", post(proxy::proxies_agent_url))
+        .route("/systems/proxies/upgrade/{id}", post(proxy::proxies_upgrade))
         .route("/systems/tokens", get(enrollment::tokens_page))
         .route("/systems/tokens/create", post(enrollment::tokens_create))
         .route("/systems/tokens/toggle/{id}", post(enrollment::tokens_toggle))

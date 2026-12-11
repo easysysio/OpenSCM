@@ -60,7 +60,19 @@
                       <br>{% if p.cert_sha256 %}<span class="text-monospace text-muted" title="Certificate SHA-256 {{ p.cert_sha256 }}"><i class="fas fa-certificate mr-1"></i>{{ p.cert_sha256 | truncate(length=11) }}</span>
                       {% else %}<span class="text-muted" title="scmproxy 1.2.1 or later reports it">certificate not reported</span>{% endif %}
                     </td>
-                    <td>{{ p.ver | default(value="—") }}</td>
+                    <td>{{ p.ver | default(value="—") }}
+                      {% if p.upgrade_to %}
+                        {% if p.upgrade_queued %}
+                        <br><span class="badge badge-info" title="Handed out at the proxy's next check-in; it replaces itself and restarts">upgrade to v{{ p.upgrade_to }} queued</span>
+                        {% elif p.upgrade_mode == "service" %}
+                        <br><span class="badge badge-warning">v{{ p.upgrade_to }} available</span>
+                        {% elif p.upgrade_mode == "container" %}
+                        <br><span class="badge badge-secondary" title="A container does not replace itself: pull openscm/scmproxy:{{ p.upgrade_to }} and recreate it">update the image to v{{ p.upgrade_to }}</span>
+                        {% else %}
+                        <br><span class="badge badge-secondary" title="This proxy does not run as the packaged service (or is older than 1.2.1): upgrade its package on the host">update the package to v{{ p.upgrade_to }}</span>
+                        {% endif %}
+                      {% endif %}
+                    </td>
                     <td>
                       {% if p.status == "pending" %}<span class="badge badge-warning">Pending approval</span>
                       {% elif p.is_offline %}<span class="badge badge-secondary">Offline</span>
@@ -78,6 +90,11 @@
                         {% endif %}
                       {% endif %}
                       {% if is_admin %}
+                      {% if p.status == "active" and p.upgrade_to and p.upgrade_mode == "service" and not p.upgrade_queued %}
+                      <a href="#" class="btn btn-sm btn-warning ml-1"
+                         onclick="postTo('/systems/proxies/upgrade/{{ p.id }}', 'Upgrade this proxy? At its next check-in it downloads the new version from this server, checks it, replaces itself and restarts. Agents behind it reconnect within seconds.'); return false;"
+                         title="Upgrade to v{{ p.upgrade_to }}"><i class="fas fa-arrow-circle-up mr-1"></i> Upgrade</a>
+                      {% endif %}
                       {% if p.status == "pending" %}
                       <a href="#" class="btn btn-sm btn-success"
                          onclick="postTo('/systems/proxies/approve/{{ p.id }}', 'Approve this proxy? Agents in its network will be able to reach the server through it.'); return false;"
@@ -111,6 +128,10 @@
               <p class="mb-2"><strong>Add agent</strong> gives a ready install command with the proxy's URL and certificate
                 fingerprint, so the agent trusts this proxy and no other. The proxy reports both
                 (<code>[listen] public_url</code> in its config); an Admin can set the URL here instead.</p>
+              <p class="mb-1"><i class="fas fa-arrow-circle-up mr-1 text-info"></i><strong>Upgrades</strong></p>
+              <p class="mb-2">A proxy installed from the package (deb, rpm, Arch) upgrades from here: <strong>Upgrade</strong>
+                hands it this server's newer scmproxy at its next check-in. A container proxy is upgraded by pulling a
+                new image.</p>
               <p class="mb-1"><i class="fas fa-user-shield mr-1 text-info"></i><strong>Approval</strong></p>
               <p class="mb-0">A new proxy always waits for an Admin's approval; enrollment tokens do not approve
                 proxies. A proxy is not a checked system: it is not in groups, policies or compliance figures.</p>

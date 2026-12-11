@@ -365,6 +365,10 @@ pub struct UnsignedPayload {
     pub agent_url: Option<String>,
     #[serde(default)]
     pub cert_sha256: Option<String>,
+    /// scmproxy only (1.2.1, R8): "service", "container" or "manual" — only
+    /// a "service" proxy is offered an Upgrade button.
+    #[serde(default)]
+    pub upgrade_mode: Option<String>,
     /// Whether the agent's config allows CMD (shell) and PS (PowerShell)
     /// commands — and so fix scripts of that kind. None from agents before
     /// 1.1.0. See docs/design/1.1.0-remediation.md.

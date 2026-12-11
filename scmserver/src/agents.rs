@@ -16,6 +16,12 @@
 //   "so the two are guaranteed to match" — they are not, and when they diverge
 //   the upgrade silently loops forever. See startup_scan. If the directory is
 //   empty (e.g. a dev build with no bundled agents) the scan is skipped.
+//
+// From 1.2.1 the bundle also carries scmproxy for Linux (scmproxy-{arch}-linux,
+// docs/design/1.2.0-scmproxy.md R8). The same scan registers them in
+// proxy_packages, with the version read from their own marker
+// (<<OPENSCM_PROXY_VERSION:x.y.z>>), for the Upgrade button on
+// Systems → Proxies.
 // =============================================================================
 
 use sha2::{Digest, Sha256};
@@ -38,6 +44,21 @@ pub async fn load_packages(pool: &SqlitePool) -> HashMap<String, AgentPackage> {
         .fetch_all(pool)
         .await
         .unwrap_or_else(|e| { error!("Failed to fetch agent packages: {}", e); Vec::new() })
+        .into_iter()
+        .map(|p| (p.platform.clone(), p))
+        .collect()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: load_proxy_packages
+// The bundled scmproxy for each platform ("x86_64-linux"…), keyed by
+// platform. Empty on a database error: no Upgrade button, not a failed page.
+// ─────────────────────────────────────────────────────────────────────────────
+pub async fn load_proxy_packages(pool: &SqlitePool) -> HashMap<String, AgentPackage> {
+    sqlx::query_as::<_, AgentPackage>("SELECT platform, version, sha256, url FROM proxy_packages")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|e| { error!("Failed to fetch proxy packages: {}", e); Vec::new() })
         .into_iter()
         .map(|p| (p.platform.clone(), p))
         .collect()
@@ -166,6 +187,15 @@ fn platform_from_filename(name: &str) -> Option<String> {
     Some(platform.to_string())
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: proxy_platform_from_filename
+// "scmproxy-x86_64-linux" → "x86_64-linux". scmproxy is built for Linux only.
+// ─────────────────────────────────────────────────────────────────────────────
+fn proxy_platform_from_filename(name: &str) -> Option<String> {
+    let platform = name.strip_prefix("scmproxy-")?;
+    (platform.ends_with("-linux") && platform.len() > "-linux".len()).then(|| platform.to_string())
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: version_from_binary
@@ -183,18 +213,35 @@ fn platform_from_filename(name: &str) -> Option<String> {
 // report success, and change nothing, forever.
 // ─────────────────────────────────────────────────────────────────────────────
 fn version_from_binary(bytes: &[u8]) -> Option<String> {
-    const PREFIX: &[u8] = b"<<OPENSCM_AGENT_VERSION:";
+    marked_version(bytes, b"<<OPENSCM_AGENT_VERSION:")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: marked_version
+// The version after `prefix` and before ">>" in a binary — the agent's
+// marker above, or scmproxy's <<OPENSCM_PROXY_VERSION:x.y.z>>. The first
+// occurrence followed by a version: the bare prefix can also sit in a
+// binary's strings (scmproxy's own upgrade.rs looks for it), and the linker
+// decides whether that copy comes first.
+// ─────────────────────────────────────────────────────────────────────────────
+fn marked_version(bytes: &[u8], prefix: &[u8]) -> Option<String> {
     const SUFFIX: &[u8] = b">>";
     const MAX_LEN: usize = 32; // "255.255.255-something" and then some
 
-    let start = bytes
-        .windows(PREFIX.len())
-        .position(|w| w == PREFIX)?
-        + PREFIX.len();
-    let tail = &bytes[start..bytes.len().min(start + MAX_LEN)];
-    let end = tail.windows(SUFFIX.len()).position(|w| w == SUFFIX)?;
-    let v = std::str::from_utf8(&tail[..end]).ok()?.trim();
-    if v.is_empty() { None } else { Some(v.to_string()) }
+    let mut from = 0;
+    while let Some(pos) = bytes[from..].windows(prefix.len()).position(|w| w == prefix) {
+        let start = from + pos + prefix.len();
+        from = start;
+        let tail = &bytes[start..bytes.len().min(start + MAX_LEN)];
+        let Some(end) = tail.windows(SUFFIX.len()).position(|w| w == SUFFIX) else { continue };
+        let v = &tail[..end];
+        if !v.is_empty() && v[0].is_ascii_digit()
+            && v.iter().all(|c| c.is_ascii_alphanumeric() || b".-+".contains(c))
+        {
+            return std::str::from_utf8(v).ok().map(str::to_string);
+        }
+    }
+    None
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -260,6 +307,10 @@ pub async fn startup_scan(pool: &SqlitePool) {
             None => continue,
         };
 
+        if let Some(platform) = proxy_platform_from_filename(name) {
+            register_proxy_package(pool, &platform, name, file.contents()).await;
+            continue;
+        }
         let platform = match platform_from_filename(name) {
             Some(p) => p,
             None => continue, // VERSION file and anything else
@@ -323,5 +374,61 @@ pub async fn startup_scan(pool: &SqlitePool) {
             "Agent scan complete: {} platform(s) registered at v{}.",
             count, version
         );
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: register_proxy_package
+// Upserts proxy_packages for one bundled scmproxy binary. Its version comes
+// only from its own marker: a binary without one is skipped (and logged), so
+// the server never offers an upgrade the binary does not contain.
+// ─────────────────────────────────────────────────────────────────────────────
+async fn register_proxy_package(pool: &SqlitePool, platform: &str, name: &str, bytes: &[u8]) {
+    let Some(version) = marked_version(bytes, b"<<OPENSCM_PROXY_VERSION:") else {
+        warn!("{} carries no OPENSCM_PROXY_VERSION marker — not offered as a proxy upgrade.", name);
+        return;
+    };
+    let sha256 = format!("{:x}", Sha256::digest(bytes));
+    let url = format!("/agents/{}", name);
+    match sqlx::query(
+        "INSERT INTO proxy_packages (platform, version, sha256, url, updated_at)
+         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(platform) DO UPDATE SET
+           version = excluded.version, sha256 = excluded.sha256,
+           url = excluded.url, updated_at = excluded.updated_at",
+    )
+    .bind(platform).bind(&version).bind(&sha256).bind(&url)
+    .execute(pool)
+    .await
+    {
+        Ok(_) => info!("Proxy package registered: {} v{} sha256={}…", platform, version, &sha256[..12]),
+        Err(e) => error!("Failed to upsert proxy_packages for {}: {}", platform, e),
+    }
+}
+
+#[cfg(test)]
+mod proxy_package_tests {
+    use super::*;
+
+    #[test]
+    fn only_linux_scmproxy_files_are_proxy_packages() {
+        assert_eq!(proxy_platform_from_filename("scmproxy-x86_64-linux").as_deref(), Some("x86_64-linux"));
+        assert_eq!(proxy_platform_from_filename("scmproxy-aarch64-linux").as_deref(), Some("aarch64-linux"));
+        assert_eq!(proxy_platform_from_filename("scmproxy-x86_64-windows.exe"), None);
+        assert_eq!(proxy_platform_from_filename("scmproxy--linux"), None);
+        assert_eq!(proxy_platform_from_filename("scmclient-x86_64-linux"), None);
+        // and an scmproxy file is never taken for an agent
+        assert_eq!(platform_from_filename("scmproxy-x86_64-linux"), None);
+    }
+
+    #[test]
+    fn the_proxy_and_agent_markers_are_told_apart() {
+        let bin = b"junk<<OPENSCM_AGENT_VERSION:1.0.0>>more<<OPENSCM_PROXY_VERSION:1.2.1>>end";
+        assert_eq!(marked_version(bin, b"<<OPENSCM_PROXY_VERSION:").as_deref(), Some("1.2.1"));
+        assert_eq!(version_from_binary(bin).as_deref(), Some("1.0.0"));
+        assert_eq!(marked_version(b"none here", b"<<OPENSCM_PROXY_VERSION:"), None);
+        // A bare prefix before the real marker is skipped.
+        let bin = b"<<OPENSCM_PROXY_VERSION:\x00\x01garbage>>....<<OPENSCM_PROXY_VERSION:1.2.1>>";
+        assert_eq!(marked_version(bin, b"<<OPENSCM_PROXY_VERSION:").as_deref(), Some("1.2.1"));
     }
 }

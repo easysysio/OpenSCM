@@ -3531,6 +3531,7 @@ version = "1.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "ed25519-dalek",
  "fs2",
  "gethostname",
  "hyper",

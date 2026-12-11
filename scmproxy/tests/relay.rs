@@ -115,6 +115,7 @@ fn checkin_body(a: &Identity, id: i64) -> String {
         role: None, cmd_enabled: None, ps_enabled: None, cpu_usage: None, mem_used_mb: None,
         agent_url: None,
         cert_sha256: None,
+        upgrade_mode: None,
         mem_total_mb: None, disk_used_gb: None, disk_total_gb: None, uptime_secs: None, containers: None,
     };
     signed(serde_json::to_string(&payload).unwrap(), a)

@@ -5,7 +5,9 @@
 // own key (docs/design/1.2.0-scmproxy.md, R2). The reply must be signed by
 // the pinned server key and repeat this request's nonce; the first reply pins
 // the key (trust on first use, as for agents), later ones may hand over a
-// rotated key. Identity files live in the proxy's own state folder.
+// rotated key. Identity files live in the proxy's own state folder. An
+// UPGRADE in a verified reply is staged (upgrade.rs, 1.2.1) and reported as
+// Status::Upgrading, for main to exit and systemd to apply it.
 // =============================================================================
 use scmcommon::crypto::{decode_public_key, sign_payload, verify_server_response};
 use scmcommon::identity::{self, Identity};
@@ -27,6 +29,8 @@ pub enum Status {
     // The server did not know our ID (deleted there); the ID was cleared and
     // the next check-in registers again.
     Forgotten,
+    // An upgrade to this version is staged: exit with upgrade::EXIT_UPGRADE.
+    Upgrading(String),
     Other(String),
 }
 
@@ -81,6 +85,7 @@ fn host_payload(cfg: &Config, id: &Identity, nonce: &str, cert_sha256: Option<&s
         role:             Some("proxy".into()),
         agent_url:        cfg.listen.public_url.as_deref().map(|u| u.trim().trim_end_matches('/').to_string()),
         cert_sha256:      cert_sha256.map(str::to_string),
+        upgrade_mode:     Some(crate::upgrade::upgrade_mode().to_string()),
         cmd_enabled:      None,
         ps_enabled:       None,
         cpu_usage:        None,
@@ -122,7 +127,15 @@ pub async fn checkin(cfg: &Config, http: &reqwest::Client, cert_sha256: Option<&
         return Err(format!("server answered {status}: {detail}").into());
     }
     let reply: SignedResponse = resp.json().await?;
-    handle_reply(&id, &reply, &nonce)
+    let status = handle_reply(&id, &reply, &nonce)?;
+    // handle_reply let it through, so the reply is signed by the pinned key.
+    if reply.payload.get("command").and_then(|c| c.as_str()) == Some("UPGRADE") {
+        match crate::upgrade::stage(cfg, http, &reply).await {
+            Ok(version) => return Ok(Status::Upgrading(version)),
+            Err(e) => warn!("Upgrade not applied: {e}"),
+        }
+    }
+    Ok(status)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -160,8 +173,14 @@ pub fn handle_reply(id: &Identity, reply: &SignedResponse, nonce: &str) -> Resul
             if let Some(next) = p.get("next_server_public_key").and_then(|k| k.as_str())
                 && decode_public_key(next).is_ok()
             {
-                fs::write(&id.server_pub_path, next.trim())?;
-                info!("Server signing key rotated; now trusting the new key.");
+                let held = fs::read_to_string(&id.server_pub_path).unwrap_or_default();
+                if held.trim() != next.trim() {
+                    fs::write(&id.server_pub_path, next.trim())?;
+                    if let Some(dir) = id.server_pub_path.parent() {
+                        crate::upgrade::record_rotation(dir, reply);
+                    }
+                    info!("Server signing key rotated; now trusting the new key.");
+                }
             }
         }
         Trust::Rejected => unreachable!("refused above"),

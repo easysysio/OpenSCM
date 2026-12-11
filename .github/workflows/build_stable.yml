@@ -295,6 +295,14 @@ jobs:
           path: dist/*
           retention-days: 1
 
+      # The bare binary, for collect-agents: the server bundles it so an
+      # Admin can upgrade proxies from Systems → Proxies (1.2.1).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-proxy-${{ matrix.target }}
+          path: build/bin/scmproxy
+          retention-days: 1
+
 
   # ── WINDOWS CLIENT ────────────────────────────────────────────────────────
   build-windows-client:
@@ -619,6 +627,7 @@ jobs:
       - build-windows-client
       - build-macos-client
       - build-freebsd-client
+      - build-linux-proxy
     steps:
       - uses: actions/checkout@v4
 
@@ -627,6 +636,13 @@ jobs:
         with:
           pattern: raw-client-*
           path: raw-clients
+          merge-multiple: false
+
+      - name: Download Raw Proxy Binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: raw-proxy-*
+          path: raw-proxies
           merge-multiple: false
 
       - name: Stage Agent Binaries
@@ -695,6 +711,25 @@ jobs:
                   | sed -n '1s/<<OPENSCM_AGENT_VERSION:\(.*\)>>/\1/p')
             if [ "$got" != "$VERSION" ]; then
               echo "::error::$(basename "$f") carries version marker '${got:-none}', expected ${VERSION}."
+              bad=1
+            else
+              echo "  ✓ $(basename "$f") marker v${got}"
+            fi
+          done
+          [ "$bad" -eq 0 ] || exit 1
+
+          # scmproxy for Linux (1.2.1): the server offers it as an upgrade to
+          # proxies run as the packaged service. Its version is read from its
+          # own marker <<OPENSCM_PROXY_VERSION:x.y.z>>, checked here likewise.
+          PROXY_VERSION=$(grep -m1 '^version =' scmproxy/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          cp raw-proxies/raw-proxy-x86_64-unknown-linux-musl/scmproxy build/agents/scmproxy-x86_64-linux
+          cp raw-proxies/raw-proxy-aarch64-unknown-linux-musl/scmproxy build/agents/scmproxy-aarch64-linux
+          chmod 755 build/agents/scmproxy-x86_64-linux build/agents/scmproxy-aarch64-linux
+          for f in build/agents/scmproxy-*; do
+            got=$( { grep -a -o '<<OPENSCM_PROXY_VERSION:[^>]*>>' "$f" || true; } \
+                  | sed -n '1s/<<OPENSCM_PROXY_VERSION:\(.*\)>>/\1/p')
+            if [ "$got" != "$PROXY_VERSION" ]; then
+              echo "::error::$(basename "$f") carries proxy marker '${got:-none}', expected ${PROXY_VERSION}."
               bad=1
             else
               echo "  ✓ $(basename "$f") marker v${got}"

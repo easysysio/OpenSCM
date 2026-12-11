@@ -9,9 +9,17 @@ Type=simple
 User=scmproxy
 Group=scmproxy
 
+# Remote upgrades (1.2.1): the proxy, unprivileged, stages a verified binary
+# and exits; this step runs as root ("+") before every start, checks the
+# staged upgrade again against its own copy of the server key, and swaps the
+# binary. Nothing staged: it does nothing. "-": a refused upgrade never keeps
+# the proxy from starting.
+ExecStartPre=-+/usr/bin/scmproxy --apply-staged-upgrade
 ExecStart=/usr/bin/scmproxy
 WorkingDirectory=/var/lib/openscm/scmproxy
+Environment=SCMPROXY_UPGRADE=service
 
+# Also restarts after a staged upgrade (exit code 3).
 Restart=on-failure
 RestartSec=5s
 StartLimitIntervalSec=60s

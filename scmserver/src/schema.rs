@@ -972,7 +972,7 @@ pub async fn seed_plan_limits(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 // a higher version was migrated by a newer OpenSCM, and this build refuses
 // to run on it rather than write to tables it does not understand.
 // ─────────────────────────────────────────────────────────────────────────────
-pub const SCHEMA_VERSION: i64 = 55;
+pub const SCHEMA_VERSION: i64 = 56;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: run_migrations
@@ -3282,6 +3282,39 @@ async fn run_migrations_on(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         }
         sqlx::query("UPDATE schema_info SET version = 55").execute(pool).await?;
         info!("Schema migration v54 → v55 complete.");
+    }
+
+    // v56: remote upgrade of scmproxy (docs/design/1.2.0-scmproxy.md, R8).
+    // The bundled scmproxy binaries (like agent_packages, one row per
+    // platform), and on each proxy how it can be upgraded and a queued
+    // upgrade with the agents' retry rules (hand-out time, attempts).
+    if version < 56 {
+        info!("Running schema migration v55 → v56 (scmproxy remote upgrade)...");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS proxy_packages (
+                platform   TEXT PRIMARY KEY,
+                version    TEXT NOT NULL,
+                sha256     TEXT NOT NULL,
+                url        TEXT NOT NULL,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )",
+        ).execute(pool).await?;
+        if table_exists(pool, "proxies").await {
+            for (col, ty) in [
+                ("upgrade_mode", "TEXT"),
+                ("upgrade_version", "TEXT"),
+                ("upgrade_queued_at", "TEXT"),
+                ("upgrade_dispatched_at", "TEXT"),
+                ("upgrade_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                if !column_exists(pool, "proxies", col).await {
+                    sqlx::query(&format!("ALTER TABLE proxies ADD COLUMN {col} {ty}"))
+                        .execute(pool).await?;
+                }
+            }
+        }
+        sqlx::query("UPDATE schema_info SET version = 56").execute(pool).await?;
+        info!("Schema migration v55 → v56 complete.");
     }
 
     Ok(())

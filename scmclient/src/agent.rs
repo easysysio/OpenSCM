@@ -550,6 +550,7 @@ async fn post_heartbeat(
         role:         None,
         agent_url: None,
         cert_sha256: None,
+        upgrade_mode: None,
         cmd_enabled:  Some(config.client.cmd_enabled.unwrap_or(false)),
         ps_enabled:   Some(config.client.ps_enabled.unwrap_or(false)),
         cpu_usage:    sys.cpu_usage,

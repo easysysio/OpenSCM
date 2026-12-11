@@ -107,6 +107,12 @@ pub struct UnsignedPayload {
     pub agent_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cert_sha256: Option<String>,
+    /// scmproxy only (1.2.1, R8): how this proxy can be upgraded —
+    /// "service" (the packaged systemd service: it replaces itself on an
+    /// UPGRADE), "container" (pull a new image) or "manual". Never sent by
+    /// the agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upgrade_mode: Option<String>,
     /// This agent's cmd_enabled / ps_enabled, so the server knows which fix
     /// scripts it may offer (1.1.0, docs/design/1.1.0-remediation.md). The
     /// agent still checks its own config before running any fix.
