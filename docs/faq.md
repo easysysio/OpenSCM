@@ -103,7 +103,8 @@
     4. Confirm the server port (default `8000`) is not blocked by a firewall
     5. If the agent reports through an scmproxy: check the scmproxy is approved
        under **Systems → Proxies**, and that the agent's `pin_certificate`
-       matches the fingerprint the scmproxy logs (see
+       matches the fingerprint shown there (`scmclient --pin <fingerprint>`
+       sets it; the agent's start banner shows what it trusts; see
        [Proxy troubleshooting](guide/proxies.md#troubleshooting))
 
 ??? question "I forgot the admin password. How do I reset it?"

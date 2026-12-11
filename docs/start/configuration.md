@@ -190,7 +190,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 | `server.url` | `http://localhost:8000` | OpenSCM server URL |
 | `server.organization` | `default` | Organization identifier |
 | `server.enrollment_token` | _(none)_ | Optional golden token (`oscm_…`) that auto-approves this system at enrollment. See [Enrollment Tokens](../guide/systems.md#enrollment-tokens-auto-approval). Sent only at first registration. |
-| `server.pin_certificate` | _(none)_ | **Only for agents that connect through an [scmproxy](../guide/proxies.md#trusting-the-proxys-certificate)** with its own self-signed certificate. Agents that connect to the server, directly or through your reverse proxy, don't need it. A SHA-256 fingerprint accepts that certificate only; `"first-use"` pins the one seen first. A CA-signed certificate is always accepted. Windows registry: `PinCertificate`. `scmclient --reset-proxy-cert` clears a first-use pin. From 1.2.0. |
+| `server.pin_certificate` | _(none)_ | **Only for agents that connect through an [scmproxy](../guide/proxies.md#trusting-the-proxys-certificate)** with its own self-signed certificate. Agents that connect to the server, directly or through your reverse proxy, don't need it. A SHA-256 fingerprint accepts that certificate only; `"first-use"` pins the one seen first. A CA-signed certificate is always accepted. Windows registry: `PinCertificate`. Set it with `scmclient --pin <fingerprint>`, `install.sh --pin` or the Windows installer's `/PIN=`; `scmclient --url` to another host clears a fingerprint pin, `--pin none` clears any. `scmclient --reset-proxy-cert` clears a first-use pin. From 1.2.0. |
 | `client.heartbeat` | `300` | Check-in interval in seconds |
 | `client.loglevel` | `info` | Log verbosity: `error`, `warn`, `info`, `debug` |
 | `client.cmd_enabled` | `false` | Allow CMD tests to run. When `false`, all CMD tests return `NA`. From 1.1.0 it also allows shell **fix scripts** (Linux, Unix, macOS). |
@@ -329,6 +329,10 @@ Configuration changes take effect on service restart.
     ```
 
     This saves the new URL to the config and persists across restarts.
+    Restart the service for it to take effect. For an agent behind an
+    [scmproxy](../guide/proxies.md#moving-an-existing-agent), give the
+    proxy's certificate fingerprint with it:
+    `scmclient --url https://proxy:8443 --pin 3A:F1:…:9C`.
 
 !!! note "Changing the server URL"
     An agent keeps a separate identity for each server URL. When you change the URL

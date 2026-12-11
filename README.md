@@ -130,19 +130,20 @@ sudo apt install scmproxy        # or: sudo yum install scmproxy
 
 Set the server URL in `/etc/openscm/scmproxy.config`, start it with
 `sudo systemctl start scmproxy`, then approve it under **Systems → Proxies**.
-On each agent, point the URL at the proxy, pin the certificate fingerprint the
-proxy logs at start, and restart the agent:
+**Add agent** there gives a ready install command for the agents behind it,
+with the proxy's URL and certificate fingerprint filled in:
 
-```toml
-# /etc/openscm/scmclient.config
-[server]
-url             = "https://proxy.example.com:8443"
-pin_certificate = "3A:F1:…:9C"
+```bash
+curl -fsSL https://repo.openscm.io/install.sh | sh -s -- \
+    --server https://proxy.example.com:8443 --pin 3A:F1:…:9C
 ```
 
-A container image is published as `openscm/scmproxy`. The full setup,
-certificate pinning and troubleshooting are in the
-**[proxy guide](https://openscm.io/guide/proxies/)**.
+An existing agent moves behind it with
+`sudo scmclient --url https://proxy.example.com:8443 --pin 3A:F1:…:9C`.
+A proxy installed from the package is upgraded from the dashboard
+(**Systems → Proxies → Upgrade**). A container image is published as
+`openscm/scmproxy`. The full setup, certificate pinning and troubleshooting
+are in the **[proxy guide](https://openscm.io/guide/proxies/)**.
 
 ## ⚖️ Licensing
 

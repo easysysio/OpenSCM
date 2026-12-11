@@ -43,8 +43,26 @@ You do not need to manually create system entries in the dashboard.
 
 ### Adding a New System
 
-Click the **New System** button at the top of the Systems page to open the agent
-download page, where you can download and install `scmclient` on a new endpoint.
+Click **New System** at the top of the Systems page. The dialog builds the
+install command for the new endpoint:
+
+1. **Connect through** — this server, or an approved [scmproxy](proxies.md)
+   for an agent in a zone that cannot reach the server. For a proxy, the
+   command also pins the proxy's certificate.
+2. **Enrollment token** (optional) — paste one to have the system approved
+   automatically. It is added to the command in your browser only.
+3. Copy the command for the platform:
+    - **Linux, macOS, FreeBSD** — `curl -fsSL https://repo.openscm.io/install.sh | sh -s -- --server …`,
+      run as root;
+    - **Windows** — PowerShell as Administrator: downloads the installer and
+      runs it silently with `/SERVER=`, `/ORG=`, `/PIN=` and `/TOKEN=`;
+    - **Existing agent** — `scmclient --url … --pin …` to point an installed
+      agent elsewhere.
+
+**All downloads** opens the [Downloads](../start/downloads.md) page for
+packages and manual installs. "This server directly" uses the **App URL**
+setting (**Settings → Email**); if it is empty, the dialog asks you to fill
+in the URL yourself.
 
 ### Approving a System
 
@@ -102,9 +120,11 @@ organization      = "default"
 enrollment_token  = "oscm_…"
 ```
 
-On Windows, set the `EnrollmentToken` value under
-`HKLM\SOFTWARE\OpenSCM\Client`. The token is sent **only at first
-registration**, never on routine heartbeats.
+With the install script, pass `--token oscm_…`; with the Windows installer,
+`/TOKEN=oscm_…` (the **New System** dialog adds either for you). On Windows
+it is the `EnrollmentToken` value under `HKLM\SOFTWARE\OpenSCM\Client`.
+The token is sent **only at first registration**, never on routine
+heartbeats.
 
 #### Managing tokens
 

@@ -172,6 +172,7 @@ Add `--dry-run` to see exactly what it would do without changing anything, and
 | `--version X.Y.Z` | Pin a specific version | newest published |
 | `--heartbeat SECS` | Check-in interval | `300` |
 | `--token TOKEN` | Enrollment token — auto-approves this system | — |
+| `--pin FINGERPRINT` | Trust this certificate too: the [scmproxy](../guide/proxies.md#adding-agents-behind-the-proxy) the agent connects through (`first-use` pins the first one seen) | — |
 | `--dry-run` | Print every action, change nothing | — |
 | `--uninstall` | Remove the agent | — |
 | `--purge` | With `--uninstall`: also remove config, logs and the repository | — |
@@ -223,7 +224,22 @@ stops checking in.
 Download the installer from the [Downloads](downloads.md) page and run the
 setup wizard: `-x86_64.exe` for Intel and AMD machines, `-aarch64.exe` for
 Windows on ARM. The agent is registered as a **Windows Service** automatically,
-and the wizard prompts for the server URL.
+and the wizard prompts for the server URL and, for an agent behind a proxy,
+the proxy's certificate fingerprint.
+
+For an unattended install, run it with `/S` and the settings on the command
+line (**Systems → New System** gives the full command):
+
+```powershell
+scmclient-1.2.0-1-x86_64.exe /S /SERVER=https://your-openscm-server /TOKEN=oscm_…
+```
+
+| Option | Description |
+|---|---|
+| `/SERVER=URL` | Server (or proxy) URL. Required for a first silent install; a silent upgrade keeps the installed one. |
+| `/ORG=ID` | Organization, default `default` |
+| `/PIN=FINGERPRINT` | Certificate fingerprint of the proxy the agent connects through |
+| `/TOKEN=TOKEN` | Enrollment token — auto-approves this system |
 
 On Windows on ARM the service wrapper runs on the .NET Framework that comes
 with Windows (4.6.1 or later, included in Windows 10 version 1607 and later and
@@ -308,10 +324,12 @@ the `scmproxy` package there — see [Downloads](downloads.md#proxy-scmproxy):
 sudo dpkg -i scmproxy_1.2.0-1_amd64.deb
 ```
 
-Then set `url` in `/etc/openscm/scmproxy.config`, start it with
-`sudo systemctl start scmproxy`, and approve it under **Systems → Proxies**.
-[Proxies](../guide/proxies.md) covers the settings, the certificate agents
-pin, and moving agents behind it.
+Then set `url` (and, recommended, `public_url`) in
+`/etc/openscm/scmproxy.config`, start it with `sudo systemctl start scmproxy`,
+and approve it under **Systems → Proxies**. **Add agent** there gives the
+install command for agents behind it. [Proxies](../guide/proxies.md) covers
+the settings, the certificate agents pin, and upgrading the proxy from the
+dashboard.
 
 ---
 
