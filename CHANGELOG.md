@@ -6,6 +6,10 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+---
+
+## [1.2.2] - 2026-12-11
+
 ### Added
 - **The server vouches for its proxies.** An agent that already holds the server's key no longer needs `pin_certificate` to go behind an approved scmproxy: `scmclient --url https://proxy:8443` is enough. When it meets a certificate it does not trust, it asks the server, through the proxy, which certificate that proxy serves (a probe with no system information), and pins it only if the server's signed answer names the certificate it actually saw; anything else is refused with a security alert. When the proxy's certificate is renewed, the agent asks again and follows. A pin you set yourself is never changed. Needs server and agent 1.2.2, and the agent must have checked in once with a 1.2.2 server; brand-new agents still get the pin from the install command. (docs/design/1.2.0-scmproxy.md, R10.)
 

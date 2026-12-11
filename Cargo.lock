@@ -3475,7 +3475,7 @@ dependencies = [
 
 [[package]]
 name = "scmclient"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "cfg-if",
  "dns-lookup",
@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "scmcommon"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3527,7 +3527,7 @@ dependencies = [
 
 [[package]]
 name = "scmproxy"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3562,7 +3562,7 @@ dependencies = [
 
 [[package]]
 name = "scmserver"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "age",
  "axum",
