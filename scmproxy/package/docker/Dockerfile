@@ -9,7 +9,7 @@ LABEL org.opencontainers.image.title="OpenSCM Proxy" \
       org.opencontainers.image.url="https://openscm.io" \
       org.opencontainers.image.documentation="https://openscm.io/guide/proxies/" \
       org.opencontainers.image.source="https://github.com/easysysio/OpenSCM" \
-      org.opencontainers.image.licenses="FSL-1.1-ALv2"
+      org.opencontainers.image.licenses="Apache-2.0"
 
 # Binary is staged at the build context root by the CI workflow. It carries
 # its own public CA roots (webpki-roots), so the image needs no CA bundle.

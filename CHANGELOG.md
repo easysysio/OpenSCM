@@ -6,6 +6,9 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- **scmproxy container image license label.** The `openscm/scmproxy` image was labelled `FSL-1.1-ALv2`, the server's license; scmproxy is Apache 2.0, and `org.opencontainers.image.licenses` now says so.
+
 ---
 
 ## [1.2.1] - 2026-12-11
