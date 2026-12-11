@@ -78,6 +78,83 @@ pub fn url_host(url: &str) -> String {
         .unwrap_or_default()
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// url_endpoint — "host:port" of a server URL, the port filled in from the
+// scheme when the URL has none ("" if it has no host). Two URLs with the same
+// endpoint reach the same TLS server, so a pin for one holds for the other.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn url_endpoint(url: &str) -> String {
+    let host = url_host(url);
+    if host.is_empty() {
+        return String::new();
+    }
+    let port = url::Url::parse(url.trim()).ok().and_then(|u| u.port_or_known_default());
+    match port {
+        Some(p) if host.contains(':') => format!("[{host}]:{p}"),
+        Some(p) => format!("{host}:{p}"),
+        None => host,
+    }
+}
+
+// A fingerprint shortened for the log: the first and last two bytes.
+fn short(fp: &str) -> String {
+    let p = pretty(fp);
+    if p.len() <= 11 { p } else { format!("{}…{}", &p[..5], &p[p.len() - 5..]) }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// describe — the start banner's "Certificate" line: which certificates the
+// agent accepts for `url`. Printed whether or not a pin is set, so a missing
+// pin shows at a glance (docs/design/1.2.0-scmproxy.md, R9 part 7).
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn describe(pin: Option<&Pin>, url: &str, dir: &Path) -> String {
+    let ep = url_endpoint(url);
+    match pin {
+        None => "CA-signed only".to_string(),
+        Some(Pin::Fingerprint(fp)) => format!("CA-signed, or pinned for {ep}: {}", short(fp)),
+        Some(Pin::FirstUse) => match std::fs::read_to_string(pin_path(dir, &url_host(url))) {
+            Ok(fp) => format!("CA-signed, or pinned on first use for {ep}: {}", short(fp.trim())),
+            Err(_) => format!("CA-signed, or pinned on first use for {ep} (nothing pinned yet)"),
+        },
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// is_unknown_issuer — whether a failed request failed because the server's
+// certificate is not one the agent trusts. Walks the error chain (reqwest →
+// hyper → io::Error → io::Error → rustls::Error) looking for the rustls
+// error. io::Error::source() skips the error it wraps, so each io::Error is
+// opened with get_ref(). Matches UnknownIssuer (rustls' own check, Linux) and
+// Other (the platform's check: macOS and Windows say "not trusted" there);
+// not a pin mismatch, which is a security alert of its own.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn is_unknown_issuer(err: &(dyn std::error::Error + 'static)) -> bool {
+    use rustls::CertificateError as C;
+    fn untrusted(e: &(dyn std::error::Error + 'static)) -> bool {
+        if let Some(TlsError::InvalidCertificate(c)) = e.downcast_ref::<TlsError>() {
+            return matches!(c, C::UnknownIssuer | C::Other(_));
+        }
+        if let Some(inner) = e.downcast_ref::<std::io::Error>().and_then(|io| io.get_ref()) {
+            return untrusted(inner);
+        }
+        false
+    }
+    let mut cur = Some(err);
+    while let Some(e) = cur {
+        if untrusted(e) {
+            return true;
+        }
+        cur = e.source();
+    }
+    false
+}
+
+// The hint logged once when a certificate is refused and no pin is set.
+pub const UNKNOWN_ISSUER_HINT: &str = "The server's certificate is not signed by a public CA. \
+    If this URL is an scmproxy, use the install command from Systems → Proxies, or run \
+    `scmclient --pin <fingerprint>` with the fingerprint the proxy logs at start \
+    (https://openscm.io/guide/proxies/#trusting-the-proxys-certificate).";
+
 #[derive(Debug)]
 pub struct PinningVerifier {
     webpki: Arc<WebPkiServerVerifier>,
@@ -206,6 +283,50 @@ mod tests {
     }
 
     #[test]
+    fn an_endpoint_is_host_and_port_with_the_default_port_filled_in() {
+        assert_eq!(url_endpoint("https://proxy.zone:8443/"), "proxy.zone:8443");
+        assert_eq!(url_endpoint("https://Scm.Example.com"), "scm.example.com:443");
+        assert_eq!(url_endpoint("http://10.0.0.5"), "10.0.0.5:80");
+        assert_eq!(url_endpoint("https://[::1]:8443"), "[::1]:8443");
+        assert_eq!(url_endpoint("not a url"), "");
+    }
+
+    #[test]
+    fn the_banner_says_what_is_accepted() {
+        let d = dir("describe");
+        let url = "https://proxy.zone:8443";
+        assert_eq!(describe(None, url, &d), "CA-signed only");
+        let fp = "39F731525DA8D0F9DD01C65A167C3D42CB7E63BEE27B5C31511A72DFCCBFA667".to_string();
+        assert_eq!(describe(Some(&Pin::Fingerprint(fp.clone())), url, &d),
+                   "CA-signed, or pinned for proxy.zone:8443: 39:F7…A6:67");
+        assert_eq!(describe(Some(&Pin::FirstUse), url, &d),
+                   "CA-signed, or pinned on first use for proxy.zone:8443 (nothing pinned yet)");
+        std::fs::write(pin_path(&d, "proxy.zone"), &fp).unwrap();
+        assert_eq!(describe(Some(&Pin::FirstUse), url, &d),
+                   "CA-signed, or pinned on first use for proxy.zone:8443: 39:F7…A6:67");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_unknown_issuer_is_found_anywhere_in_the_error_chain() {
+        let tls = TlsError::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        let io = std::io::Error::other(tls);
+        // An outer error whose source is the io::Error, as reqwest's is.
+        #[derive(Debug)]
+        struct Outer(std::io::Error);
+        impl std::fmt::Display for Outer {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("error sending request") }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
+        }
+        assert!(is_unknown_issuer(&Outer(io)));
+        let other = std::io::Error::other(TlsError::InvalidCertificate(rustls::CertificateError::Expired));
+        assert!(!is_unknown_issuer(&Outer(other)));
+        assert!(!is_unknown_issuer(&std::io::Error::other("connection refused")));
+    }
+
+    #[test]
     fn the_setting_is_first_use_a_fingerprint_or_nothing() {
         assert_eq!(parse_pin(None), Ok(None));
         assert_eq!(parse_pin(Some("  ")), Ok(None));
@@ -277,13 +398,15 @@ mod tests {
         let timeout = std::time::Duration::from_secs(5);
 
         let plain = http_client(None, &d, timeout).unwrap();
-        assert!(plain.get(&first).send().await.is_err(), "without a pin, as before: refused");
+        let refused = plain.get(&first).send().await.expect_err("without a pin, as before: refused");
+        assert!(is_unknown_issuer(&refused), "the hint fires on a real refusal: {refused:?}");
 
         let pinning = http_client(Some(Pin::FirstUse), &d, timeout).unwrap();
         assert_eq!(pinning.get(&first).send().await.unwrap().status(), 200, "pinned on first use");
         assert_eq!(pinning.get(&first).send().await.unwrap().status(), 200);
         // Same host (127.0.0.1), other certificate: as a replaced proxy would look.
-        assert!(pinning.get(&second).send().await.is_err(), "another certificate on the pinned host");
+        let mismatch = pinning.get(&second).send().await.expect_err("another certificate on the pinned host");
+        assert!(!is_unknown_issuer(&mismatch), "a pin mismatch is a security alert, not the hint");
         let _ = std::fs::remove_dir_all(&d);
     }
 

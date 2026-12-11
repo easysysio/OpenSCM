@@ -1,3 +1,12 @@
+// =============================================================================
+// config.rs — the agent's settings: /etc/openscm/scmclient.config (TOML) on
+// Linux, BSD and macOS, the registry (HKLM\SOFTWARE\OpenSCM\Client) on Windows
+//
+// Loading, defaults, saving, and the two settings the command line may change,
+// the server URL (`--url`) and the certificate pin (`--pin`), which move
+// together: a fingerprint pin is for one endpoint and is cleared when the URL
+// moves to another (docs/design/1.2.0-scmproxy.md, R9 part 6).
+// =============================================================================
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use tracing::{info, warn, error};
@@ -171,7 +180,10 @@ impl Config {
                 key.set_value("ServerURL",    &self.server.url)?;
                 key.set_value("Organization", &self.server.organization)?;
                 if let Some(tok) = &self.server.enrollment_token { key.set_value("EnrollmentToken", tok)?; }
-                if let Some(pin) = &self.server.pin_certificate { key.set_value("PinCertificate", pin)?; }
+                match &self.server.pin_certificate {
+                    Some(pin) => key.set_value("PinCertificate", pin)?,
+                    None => { let _ = key.delete_value("PinCertificate"); }
+                }
 
                 if let Some(hb)  = &self.client.heartbeat   { key.set_value("Heartbeat",  hb)?; }
                 if let Some(ll)  = &self.client.loglevel     { key.set_value("LogLevel",   ll)?; }
@@ -313,6 +325,10 @@ fn bootstrap_default_config(path: &Path) -> Result<(), Box<dyn Error>> {
 #[cfg(not(target_os = "windows"))]
 fn load_from_toml(path: &Path) -> Result<Config, Box<dyn Error>> {
     let content = fs::read_to_string(path)?;
+    for (key, place) in misplaced_server_keys(&content) {
+        warn!("'{}' is at {} in '{}': it belongs under [server] and is ignored there.",
+              key, place, path.display());
+    }
     let config: Config = toml::from_str(&content)?;  // serde aliases handle field renames
 
     if config.server.url.trim().is_empty() {
@@ -336,4 +352,171 @@ fn load_from_toml(path: &Path) -> Result<Config, Box<dyn Error>> {
     }
 
     Ok(config)
+}
+
+
+// ============================================================
+// COMMAND LINE: --url AND --pin
+// ============================================================
+
+// ─────────────────────────────────────────────────────────────────────────────
+// apply_url_and_pin — `scmclient --url <URL>` and `--pin <PIN>`. Returns
+// whether anything changed and one line per change, for the log.
+//   --pin <fingerprint|first-use>  sets server.pin_certificate
+//   --pin none                     clears it
+//   --url <URL>                    sets server.url; a fingerprint pin for
+//                                  another endpoint is cleared with it (unless
+//                                  --pin is given too). first-use is kept: it
+//                                  already pins per host.
+// Nothing is changed when either value is invalid.
+// ─────────────────────────────────────────────────────────────────────────────
+pub fn apply_url_and_pin(server: &mut ServerConfig, url: Option<&str>, pin: Option<&str>)
+    -> Result<(bool, Vec<String>), String> {
+    let pin = pin.map(str::trim);
+    let new_pin = match pin {
+        None => None,
+        Some(p) if p.is_empty() || p.eq_ignore_ascii_case("none") => Some(None),
+        Some(p) => {
+            crate::tlspin::parse_pin(Some(p)).map_err(|e| e.replace("server.pin_certificate", "--pin"))?;
+            Some(Some(p.to_string()))
+        }
+    };
+    let url = url.map(str::trim);
+    if let Some(u) = url {
+        let ok = url::Url::parse(u).ok()
+            .filter(|p| matches!(p.scheme(), "http" | "https") && p.host().is_some());
+        if ok.is_none() {
+            return Err(format!("--url must be an http:// or https:// URL with a host (got '{u}')"));
+        }
+    }
+
+    let mut notes = Vec::new();
+    if let Some(u) = url
+        && u != server.url
+    {
+        let (from, to) = (crate::tlspin::url_endpoint(&server.url), crate::tlspin::url_endpoint(u));
+        let fingerprint = matches!(crate::tlspin::parse_pin(server.pin_certificate.as_deref()),
+                                   Ok(Some(crate::tlspin::Pin::Fingerprint(_))));
+        if new_pin.is_none() && fingerprint && from != to {
+            server.pin_certificate = None;
+            notes.push(format!("Cleared pin_certificate: it was for {from}, not {to}."));
+        }
+        server.url = u.to_string();
+        notes.push(format!("Server URL set to {u}."));
+    }
+    match new_pin {
+        Some(Some(p)) if server.pin_certificate.as_deref() != Some(p.as_str()) => {
+            notes.push(format!("pin_certificate set to {p}."));
+            server.pin_certificate = Some(p);
+        }
+        Some(None) if server.pin_certificate.is_some() => {
+            server.pin_certificate = None;
+            notes.push("Cleared pin_certificate.".to_string());
+        }
+        _ => {}
+    }
+    Ok((!notes.is_empty(), notes))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// misplaced_server_keys — [server] settings written somewhere TOML does not
+// read them from: at the top level (above [server]) or under [client]. Serde
+// drops them without a word, which hid a missing pin in the first report of
+// R9. Returns (key, where) pairs; an unparsable file returns none (the real
+// parse reports it).
+// ─────────────────────────────────────────────────────────────────────────────
+#[cfg_attr(target_os = "windows", allow(dead_code))] // TOML only; Windows reads the registry
+pub fn misplaced_server_keys(content: &str) -> Vec<(String, String)> {
+    const SERVER_KEYS: [&str; 5] = ["url", "organization", "tenant_id", "enrollment_token", "pin_certificate"];
+    let Ok(table) = content.parse::<toml::Table>() else { return Vec::new() };
+    let mut found = Vec::new();
+    for key in SERVER_KEYS {
+        if table.get(key).is_some_and(|v| !v.is_table()) {
+            found.push((key.to_string(), "the top level".to_string()));
+        }
+        if table.get("client").and_then(|c| c.as_table()).is_some_and(|c| c.contains_key(key)) {
+            found.push((key.to_string(), "[client]".to_string()));
+        }
+    }
+    found
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FP: &str = "39:F7:31:52:5D:A8:D0:F9:DD:01:C6:5A:16:7C:3D:42:CB:7E:63:BE:E2:7B:5C:31:51:1A:72:DF:CC:BF:A6:67";
+
+    fn server(url: &str, pin: Option<&str>) -> ServerConfig {
+        ServerConfig {
+            url: url.to_string(),
+            organization: "default".to_string(),
+            enrollment_token: None,
+            pin_certificate: pin.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn moving_to_another_endpoint_clears_a_fingerprint_pin() {
+        let mut s = server("https://proxy.zone:8443", Some(FP));
+        let (changed, notes) = apply_url_and_pin(&mut s, Some("https://scm.example.com"), None).unwrap();
+        assert!(changed);
+        assert_eq!(s.url, "https://scm.example.com");
+        assert_eq!(s.pin_certificate, None);
+        assert_eq!(notes[0], "Cleared pin_certificate: it was for proxy.zone:8443, not scm.example.com:443.");
+    }
+
+    #[test]
+    fn the_same_endpoint_or_first_use_keeps_the_pin() {
+        let mut s = server("https://proxy.zone:8443", Some(FP));
+        apply_url_and_pin(&mut s, Some("https://PROXY.zone:8443/"), None).unwrap();
+        assert_eq!(s.pin_certificate.as_deref(), Some(FP), "same host and port");
+        let mut s = server("https://proxy.zone:8443", Some("first-use"));
+        apply_url_and_pin(&mut s, Some("https://scm.example.com"), None).unwrap();
+        assert_eq!(s.pin_certificate.as_deref(), Some("first-use"), "first-use pins per host already");
+    }
+
+    #[test]
+    fn url_and_pin_together_move_behind_a_proxy() {
+        let mut s = server("https://scm.example.com", None);
+        let (changed, _) = apply_url_and_pin(&mut s, Some("https://proxy.zone:8443"), Some(FP)).unwrap();
+        assert!(changed);
+        assert_eq!(s.url, "https://proxy.zone:8443");
+        assert_eq!(s.pin_certificate.as_deref(), Some(FP));
+        // And a new pin replaces an old one for another endpoint, not cleared.
+        let mut s = server("https://old.zone:8443", Some(&"AB".repeat(32)));
+        apply_url_and_pin(&mut s, Some("https://proxy.zone:8443"), Some(FP)).unwrap();
+        assert_eq!(s.pin_certificate.as_deref(), Some(FP));
+    }
+
+    #[test]
+    fn pin_alone_sets_or_clears_and_nothing_changes_on_bad_input() {
+        let mut s = server("https://proxy.zone:8443", None);
+        assert!(apply_url_and_pin(&mut s, None, Some("first-use")).unwrap().0);
+        assert_eq!(s.pin_certificate.as_deref(), Some("first-use"));
+        assert!(!apply_url_and_pin(&mut s, None, Some("first-use")).unwrap().0, "unchanged");
+        assert!(apply_url_and_pin(&mut s, None, Some("none")).unwrap().0);
+        assert_eq!(s.pin_certificate, None);
+
+        let before = server("https://proxy.zone:8443", Some(FP));
+        let mut s = before.clone();
+        let e = apply_url_and_pin(&mut s, Some("https://scm.example.com"), Some("yes")).unwrap_err();
+        assert!(e.contains("--pin"), "{e}");
+        assert_eq!((s.url.as_str(), s.pin_certificate.as_deref()), (before.url.as_str(), Some(FP)));
+        assert!(apply_url_and_pin(&mut s, Some("scm.example.com"), None).is_err(), "no scheme");
+        assert!(apply_url_and_pin(&mut s, Some("ftp://scm.example.com"), None).is_err());
+        assert_eq!(s.url, before.url);
+    }
+
+    #[test]
+    fn server_settings_outside_server_are_found() {
+        let good = "[server]\nurl = \"https://a\"\norganization = \"default\"\npin_certificate = \"first-use\"\n[client]\nheartbeat = \"300\"\n";
+        assert!(misplaced_server_keys(good).is_empty());
+        let top = "pin_certificate = \"first-use\"\n[server]\nurl = \"https://a\"\norganization = \"default\"\n";
+        assert_eq!(misplaced_server_keys(top), vec![("pin_certificate".to_string(), "the top level".to_string())]);
+        let client = "[server]\nurl = \"https://a\"\norganization = \"default\"\n[client]\nheartbeat = \"300\"\npin_certificate = \"39:F7\"\n";
+        assert_eq!(misplaced_server_keys(client), vec![("pin_certificate".to_string(), "[client]".to_string())]);
+        assert!(misplaced_server_keys("not = [toml").is_empty());
+    }
 }

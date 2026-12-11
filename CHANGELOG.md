@@ -6,6 +6,17 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+### Added
+- **`scmclient --pin`, and pins that follow `--url`.** `scmclient --pin <fingerprint>` sets `[server] pin_certificate` (`first-use` and `none` work too), so `scmclient --url https://proxy.dmz:8443 --pin 39:F7:…` moves an agent behind an scmproxy in one command. `--url` to another host or port now clears a fingerprint pin and says so, so moving an agent back to the server cannot fail on a leftover scmproxy pin; `first-use` is kept, as it pins per host already. Both are checked before anything is saved. On Windows a cleared pin also removes the `PinCertificate` registry value. (docs/design/1.2.0-scmproxy.md, R9 part 6.)
+
+### Changed
+- **The agent's start banner always says which certificates it accepts:** `Certificate : CA-signed only`, or `CA-signed, or pinned for proxy.dmz:8443: 39:F7…A6:67`, or the first-use pin for that host. Before, the line was printed only when a pin was set, so a missing pin was easy to miss. (R9 part 7.)
+- **A hint when the agent refuses a certificate and has no pin.** Once per run, the agent explains that the certificate is not signed by a CA it trusts and how to pin an scmproxy's. It reads the TLS error itself, so it works with rustls' own check (Linux) and the platform's (macOS, Windows). A pin that does not match stays a security alert, without the hint. (R9 part 5.)
+- **The agent warns about `[server]` settings in the wrong place.** `url`, `organization`, `enrollment_token` or `pin_certificate` above `[server]` or under `[client]` used to be dropped without a word; the agent now names the setting and where it was found. (R9 part 5.)
+
+### Fixed
+- **`scmclient --url` did nothing while the agent service was running.** The second process quit on the single-instance lock before saving the URL. `--url` and `--pin` are now saved first; with the service running, the agent says to restart it.
+
 ---
 
 ## [1.2.0] - 2026-12-10

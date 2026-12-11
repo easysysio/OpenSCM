@@ -238,40 +238,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // 3d. `--url <URL>` / `--pin <PIN>`: saved before the single-instance
+    //     lock, so they work while the agent service runs (before 1.2.1 they
+    //     were dropped then: the second process quit on the lock first). The
+    //     running service reads them when restarted; without a running
+    //     service this process goes on as the agent with them.
+    let cli_url = flag_value(&args, "--url");
+    let cli_pin = flag_value(&args, "--pin");
+    let cli_settings = cli_url.is_some() || cli_pin.is_some();
+    if cli_settings {
+        let mut config = config::get_config().map_err(|e| {
+            error!("Configuration error: {}", e);
+            e
+        })?;
+        match config::apply_url_and_pin(&mut config.server, cli_url.as_deref(), cli_pin.as_deref()) {
+            Err(e) => {
+                error!("{}", e);
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+            Ok((false, _)) => println!("Nothing to change: the agent already has these settings."),
+            Ok((true, notes)) => {
+                config.save().map_err(|e| {
+                    error!("Failed to persist config: {}", e);
+                    e
+                })?;
+                for n in &notes {
+                    info!("CLI: {}", n);
+                    println!("{n}");
+                }
+            }
+        }
+    }
+
     let _instance_lock = match tokio::task::spawn_blocking(acquire_instance_lock).await?? {
         Some(file) => file,
+        None if cli_settings => {
+            println!("The agent service is running: restart it to use the new settings \
+                      (Linux: sudo systemctl restart scmclient).");
+            return Ok(());
+        }
         None => return Ok(()),
     };
 
     // 4. Load config
     info!("Loading configuration...");
-    let mut config = config::get_config().map_err(|e| {
+    let config = config::get_config().map_err(|e| {
         error!("Configuration error: {}", e);
         e
     })?;
 
-    // 5. Handle URL override
-    let mut config_changed = false;
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--url" && i + 1 < args.len() {
-            let new_url = args[i + 1].clone();
-            info!("CLI Override: Setting Server URL to '{}'", new_url);
-            config.server.url = new_url;
-            config_changed = true;
-            i += 2; // skip the value too
-        } else {
-            i += 1;
-        }
-    }
-
-    if config_changed {
-        config.save().map_err(|e| {
-            error!("Failed to persist config: {}", e);
-            e
-        })?;
-        info!("New configuration persisted.");
-    }
+    // 5. --url / --pin were applied and saved above (3d).
 
     // 6. Startup info
     let server_url  = &config.server.url;
@@ -290,11 +307,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         error!("Configuration error: {}", e);
         e
     })?;
-    match &pin {
-        None => {}
-        Some(tlspin::Pin::FirstUse) => info!("Certificate    : CA-signed, or pinned on first use"),
-        Some(tlspin::Pin::Fingerprint(_)) => info!("Certificate    : CA-signed, or the one in pin_certificate"),
-    }
+    info!("Certificate    : {}", tlspin::describe(pin.as_ref(), server_url, agent::identity_dir()));
     info!("=============================================================");
 
     if config.client.cmd_enabled.unwrap_or(false) {
@@ -313,6 +326,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // sessions every interval.
     // With server.pin_certificate set, its TLS check also accepts the pinned
     // certificate of a self-signed scmproxy (src/tlspin.rs).
+    let pinned = pin.is_some();
     let http_client = tlspin::http_client(pin, agent::identity_dir(), Duration::from_secs(15))
         .map_err(|e| {
             error!("Failed to build HTTP client: {}", e);
@@ -320,12 +334,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })?;
 
     // 7. Main heartbeat loop
+    let mut hinted = false;
     loop {
         debug!("Starting heartbeat cycle");
 
         match agent::send_system_info(&config, &http_client).await {
             Ok(_)  => debug!("Heartbeat completed successfully"),
-            Err(e) => warn!("Heartbeat failed: {}", e),
+            Err(e) => {
+                warn!("Heartbeat failed: {}", e);
+                // A certificate no CA signed and no pin: most likely an
+                // scmproxy the agent was not told to trust. Said once a run.
+                if !pinned && !hinted && tlspin::is_unknown_issuer(e.as_ref()) {
+                    warn!("{}", tlspin::UNKNOWN_ISSUER_HINT);
+                    hinted = true;
+                }
+            }
         }
 
         // Recalculate heartbeat interval in case config changed
@@ -379,6 +402,14 @@ fn acquire_instance_lock() -> std::io::Result<Option<std::fs::File>> {
     Ok(Some(file))
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Helper: flag_value
+// The value after `flag` on the command line (`--url https://…`), if given.
+// ─────────────────────────────────────────────────────────────────────────────
+fn flag_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
+}
+
 fn print_usage() {
     println!(r#"
 OpenSCM Client - Security Compliance Manager Agent
@@ -390,7 +421,13 @@ USAGE:
 OPTIONS:
     -h, --help          Print this help message
     -ver, --version     Print version information
-    --url <URL>         Set or override the Server URL (e.g., http://localhost:8000)
+    --url <URL>         Set the Server URL and save it (e.g., https://scm.example.com).
+                        Moving to another host clears a fingerprint pin_certificate.
+    --pin <PIN>         Set server.pin_certificate and save it: the SHA-256 fingerprint
+                        an scmproxy logs at start, "first-use", or "none" to clear it.
+                        Only needed for an scmproxy with a self-signed certificate.
+                        With the agent service running, --url and --pin are saved
+                        and take effect when it is restarted.
     --reset-server-key  Forget the pinned server key; the next check-in trusts the key
                         the server presents. Needed after the server is reinstalled,
                         or when the agent missed a key rotation's grace period.
@@ -408,6 +445,7 @@ RUN OPTIONS (for `scmclient run`):
 
 EXAMPLES:
     scmclient --url https://demo.openscm.io:8000
+    scmclient --url https://proxy.dmz.example.com:8443 --pin 39:F7:31:…:A6:67
     scmclient run --policy cis-debian-13.json
     scmclient run --policy cis-debian-13.json --format json --strict
     scmclient run --policy custom.json --failed-only --cmd-enabled
