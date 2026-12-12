@@ -6,6 +6,9 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+### Changed
+- **Release and testing builds install Zig from its official PyPI package,** pinned by version and hash, instead of the volunteer download mirrors `mlugg/setup-zig` uses, which have failed release builds. One shared action (`.github/actions/install-zig`) replaces eight copies of the step. Same Zig version (0.16.0). Build tooling only: no change to the application.
+
 ---
 
 ## [1.2.2] - 2026-12-11

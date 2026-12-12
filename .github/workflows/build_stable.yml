@@ -71,14 +71,8 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        # Long enough to fall through a slow download server or two: the
-        # action tries the community mirrors in random order, retrying each
-        # before moving on, and 5 minutes ran out on the first bad one.
-        timeout-minutes: 20
-        with:
-          version: 0.16.0
-          cache-key: ${{ matrix.target }}
+        uses: ./.github/actions/install-zig
+        timeout-minutes: 10
 
       - name: Build Binary
         run: |
@@ -174,14 +168,8 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        # Long enough to fall through a slow download server or two: the
-        # action tries the community mirrors in random order, retrying each
-        # before moving on, and 5 minutes ran out on the first bad one.
-        timeout-minutes: 20
-        with:
-          version: 0.16.0
-          cache-key: ${{ matrix.target }}
+        uses: ./.github/actions/install-zig
+        timeout-minutes: 10
 
       # Stage agent binaries into the server's static dir BEFORE compiling so
       # include_dir! embeds them into the resulting scmserver binary.
@@ -261,14 +249,8 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        # Long enough to fall through a slow download server or two: the
-        # action tries the community mirrors in random order, retrying each
-        # before moving on, and 5 minutes ran out on the first bad one.
-        timeout-minutes: 20
-        with:
-          version: 0.16.0
-          cache-key: ${{ matrix.target }}
+        uses: ./.github/actions/install-zig
+        timeout-minutes: 10
 
       - name: Build Binary
         run: |
@@ -340,14 +322,8 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        # Long enough to fall through a slow download server or two: the
-        # action tries the community mirrors in random order, retrying each
-        # before moving on, and 5 minutes ran out on the first bad one.
-        timeout-minutes: 20
-        with:
-          version: 0.16.0
-          cache-key: ${{ matrix.target }}
+        uses: ./.github/actions/install-zig
+        timeout-minutes: 10
 
       - name: Build and Package
         run: |
@@ -422,14 +398,8 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        # Long enough to fall through a slow download server or two: the
-        # action tries the community mirrors in random order, retrying each
-        # before moving on, and 5 minutes ran out on the first bad one.
-        timeout-minutes: 20
-        with:
-          version: 0.16.0
-          cache-key: ${{ matrix.target }}
+        uses: ./.github/actions/install-zig
+        timeout-minutes: 10
 
       - name: Stage Embedded Agent Binaries
         uses: actions/download-artifact@v4
@@ -782,14 +752,8 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        # Long enough to fall through a slow download server or two: the
-        # action tries the community mirrors in random order, retrying each
-        # before moving on, and 5 minutes ran out on the first bad one.
-        timeout-minutes: 20
-        with:
-          version: 0.16.0
-          cache-key: ${{ matrix.target }}
+        uses: ./.github/actions/install-zig
+        timeout-minutes: 10
 
       - name: Stage Embedded Agent Binaries
         uses: actions/download-artifact@v4
@@ -888,14 +852,8 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        # Long enough to fall through a slow download server or two: the
-        # action tries the community mirrors in random order, retrying each
-        # before moving on, and 5 minutes ran out on the first bad one.
-        timeout-minutes: 20
-        with:
-          version: 0.16.0
-          cache-key: ${{ matrix.target }}
+        uses: ./.github/actions/install-zig
+        timeout-minutes: 10
 
       - name: Build Proxy Binary
         run: |

@@ -1,0 +1,27 @@
+name: Install Zig
+description: Zig from the Zig project's own PyPI package, for cargo-zigbuild.
+
+# From https://pypi.org/project/ziglang/ (github.com/ziglang/zig-pypi) rather
+# than mlugg/setup-zig, which downloads from volunteer mirrors in random order:
+# slow or failing ones have broken release builds. cargo-zigbuild finds the
+# package by itself (`python3 -m ziglang`); there is no `zig` on PATH.
+#
+# Both hashes are listed, so x86_64 and arm64 runners work and a changed file
+# is refused. Bump the version and both hashes together, here and in the SaaS
+# repo's .gitea/workflows/build_stable.yml.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        # Newer distros refuse a system-wide pip install without this.
+        PIP_BREAK_SYSTEM_PACKAGES: "1"
+      run: |
+        set -euo pipefail
+        cat > "$RUNNER_TEMP/zig-requirements.txt" <<'EOF'
+        ziglang==0.16.0 \
+            --hash=sha256:9fcda73f62b851dd72a54b710ad40a209896db14cfb13649e62191243556342b \
+            --hash=sha256:e27d409812b11e0fb89ed0200cf2e55b6464d43f9461553104e4a4f9a94a1fd5
+        EOF
+        python3 -m pip install --require-hashes --only-binary :all: -r "$RUNNER_TEMP/zig-requirements.txt"
+        python3 -m ziglang version
