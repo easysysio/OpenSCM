@@ -234,7 +234,7 @@ paths:
     parameters: [{$ref: "#/components/parameters/kind"}, {$ref: "#/components/parameters/id"}]
     get:
       summary: Get a saved report
-      description: Viewer. The snapshot as saved. Results carry no checked_at. In policy reports saved before 1.0, system_id and test_id are null: those snapshots kept names only.
+      description: Viewer. The snapshot as saved. Results carry no checked_at. In policy reports saved before 1.0, system_id and test_id are null; those snapshots kept names only.
       responses:
         "200": {description: The report., content: {application/json: {schema: {$ref: "#/components/schemas/SavedReport"}}}}
         "404": {$ref: "#/components/responses/NotFound"}

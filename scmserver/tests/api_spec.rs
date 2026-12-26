@@ -8,7 +8,8 @@
 // Both sides are read as text by layout, not parsed: routes are the
 // `.route(&p("/path"), get(..).post(..))` calls in api::router; the spec
 // lists each path at two spaces of indentation under `paths:` and each method
-// at four (the file's header says so).
+// at four (the file's header says so). Reading by layout cannot tell whether
+// the file is valid YAML, so a separate test parses it with a real parser.
 
 use std::collections::BTreeSet;
 
@@ -57,6 +58,21 @@ fn every_route_is_documented_and_every_documented_route_exists() {
     let phantom: Vec<_> = spec.difference(&routes).collect();
     assert!(undocumented.is_empty(), "routes missing from docs/api/openapi.yaml: {undocumented:?}");
     assert!(phantom.is_empty(), "documented in openapi.yaml but not served: {phantom:?}");
+}
+
+// API tools (Swagger UI, Postman, generators) parse the file as YAML. From
+// 1.0.0 to 1.2.2 they could not: an unquoted description held ": ".
+#[test]
+fn the_file_is_valid_yaml() {
+    let v1 = include_str!("../../docs/api/openapi.yaml");
+    let docs = yaml_rust2::YamlLoader::load_from_str(v1)
+        .unwrap_or_else(|e| panic!("docs/api/openapi.yaml is not valid YAML: {e}"));
+    assert_eq!(docs.len(), 1, "one YAML document expected");
+    assert!(docs[0]["openapi"].as_str().is_some_and(|v| v.starts_with("3.1")));
+    let paths = docs[0]["paths"].as_hash().expect("paths is a mapping");
+    let listed: BTreeSet<String> = spec(v1).into_iter().map(|(_, p)| p).collect();
+    let parsed: BTreeSet<String> = paths.keys().filter_map(|k| k.as_str().map(str::to_string)).collect();
+    assert_eq!(parsed, listed, "the parsed paths differ from those read by layout");
 }
 
 // The file describes /api/v1, and nothing in it is deprecated.

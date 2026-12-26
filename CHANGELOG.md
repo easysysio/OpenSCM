@@ -13,6 +13,7 @@ All notable changes to OpenSCM are documented here.
 ### Fixed
 - **File access in the agent's and scmproxy's network code no longer blocks other work.** Reading the pinned server key, staging a proxy upgrade and removing a deleted proxy's ID now use the asynchronous file API, as the rest of the agent does (flagged by SonarCloud).
 - **The greyed-out Add agent button on Systems → Proxies is a single disabled button** (`aria-disabled`), with the reason in its tooltip, instead of a wrapper made focusable with `tabindex` (flagged by SonarCloud).
+- **The OpenAPI file is valid YAML again.** An unquoted colon in the description of `GET /reports/{kind}/{id}` kept API tools from loading `docs/api/openapi.yaml` since 1.0.0; the API itself was not affected. A test now parses the file.
 
 ---
 

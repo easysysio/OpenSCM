@@ -94,3 +94,5 @@ winreg = "0.52"
 # Already in the graph through axum; named here so integration tests can drive
 # a Router with tower::ServiceExt::oneshot.
 tower = { version = "0.5", features = ["util"] }
+# Tests only: checks that docs/api/openapi.yaml is valid YAML (api_spec.rs).
+yaml-rust2 = "0.13"
