@@ -117,7 +117,7 @@ pub async fn checkin(cfg: &Config, http: &reqwest::Client, cert_sha256: Option<&
         // Deleted on the server. Register again; the pinned key is KEPT — an
         // unsigned 404 is no reason to trust a new one.
         warn!("The server does not know proxy ID {}; registering again.", id.current_id);
-        let _ = fs::remove_file(&id.id_path);
+        let _ = tokio::fs::remove_file(&id.id_path).await;
         return Ok(Status::Forgotten);
     }
     if !resp.status().is_success() {

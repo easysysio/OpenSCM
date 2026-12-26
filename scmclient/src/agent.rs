@@ -901,7 +901,7 @@ async fn try_previous_identity(
             return None;
         }
     };
-    let pinned = fs::read_to_string(&prev.server_pub_path).ok();
+    let pinned = tokio::fs::read_to_string(&prev.server_pub_path).await.ok();
     if check_trust(pinned.as_deref(), &reply) != Trust::Verified
         || check_binding(&reply.payload, nonce, prev.protocol_path.exists()).is_err()
     {
@@ -1045,7 +1045,7 @@ pub async fn vouch(config: &Config) -> Result<Option<String>, Box<dyn std::error
         return Ok(None);
     }
     let Some(ident) = vouching_identity(config) else { return Ok(None) };
-    let pinned_key = fs::read_to_string(&ident.server_pub_path)?.trim().to_string();
+    let pinned_key = tokio::fs::read_to_string(&ident.server_pub_path).await?.trim().to_string();
 
     let nonce = new_nonce();
     let unsigned = UnsignedPayload {

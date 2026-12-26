@@ -86,7 +86,7 @@ async fn main() -> std::process::ExitCode {
 
     if reset_key {
         // The privileged copy kept for upgrades goes too, where we may (root).
-        match std::fs::remove_file(upgrade::ROOT_KEY_PATH) {
+        match tokio::fs::remove_file(upgrade::ROOT_KEY_PATH).await {
             Ok(()) => println!("Removed {}.", upgrade::ROOT_KEY_PATH),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => println!("Also remove {} as root ({e}), or upgrades stay refused.", upgrade::ROOT_KEY_PATH),

@@ -85,8 +85,8 @@
                         {% if p.agent_url and p.cert_sha256 %}
                         <a href="/systems?add_agent={{ p.id }}" class="btn btn-sm btn-primary" title="Install command for an agent behind this proxy"><i class="fas fa-plus mr-1"></i> Add agent</a>
                         {% else %}
-                        <span class="d-inline-block" tabindex="0" title="{% if not p.cert_sha256 %}Waiting for the proxy to report its certificate (scmproxy 1.2.1 or later){% else %}Set the URL agents use to reach this proxy first{% endif %}">
-                          <button class="btn btn-sm btn-primary" disabled style="pointer-events:none;"><i class="fas fa-plus mr-1"></i> Add agent</button></span>
+                        {# aria-disabled, not disabled: keyboard and screen-reader users can still reach the reason. #}
+                        <button type="button" class="btn btn-sm btn-primary disabled" aria-disabled="true" title="{% if not p.cert_sha256 %}Waiting for the proxy to report its certificate (scmproxy 1.2.1 or later){% else %}Set the URL agents use to reach this proxy first{% endif %}"><i class="fas fa-plus mr-1"></i> Add agent</button>
                         {% endif %}
                       {% endif %}
                       {% if is_admin %}

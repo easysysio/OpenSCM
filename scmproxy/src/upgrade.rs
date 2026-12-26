@@ -162,12 +162,12 @@ pub async fn stage(cfg: &Config, http: &reqwest::Client, reply: &SignedResponse)
     check_binary(&bytes, &o)?;
 
     let dir = staging_dir(&cfg.state_dir());
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let json = serde_json::to_vec(reply).map_err(|e| e.to_string())?;
-    fs::write(dir.join("scmproxy.new"), &bytes)
-        .and_then(|_| fs::write(dir.join("reply.json"), json))
-        .map_err(|e| format!("cannot stage the upgrade in {}: {e}", dir.display()))?;
+    let not_staged = |e: std::io::Error| format!("cannot stage the upgrade in {}: {e}", dir.display());
+    tokio::fs::write(dir.join("scmproxy.new"), &bytes).await.map_err(not_staged)?;
+    tokio::fs::write(dir.join("reply.json"), json).await.map_err(not_staged)?;
     info!("Upgrade to v{} verified and staged; restarting to apply it.", o.version);
     Ok(o.version)
 }
