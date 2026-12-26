@@ -8,6 +8,7 @@ All notable changes to OpenSCM are documented here.
 
 ### Changed
 - **Release and testing builds install Zig from its official PyPI package,** pinned by version and hash, instead of the volunteer download mirrors `mlugg/setup-zig` uses, which have failed release builds. One shared action (`.github/actions/install-zig`) replaces eight copies of the step. Same Zig version (0.16.0). Build tooling only: no change to the application.
+- **SonarCloud scans run from GitHub Actions** (`.github/workflows/sonar.yml`) on every push to `main`, instead of SonarCloud's Automatic Analysis, which had stopped scanning pushes. Build tooling only: no change to the application.
 
 ### Fixed
 - **File access in the agent's and scmproxy's network code no longer blocks other work.** Reading the pinned server key, staging a proxy upgrade and removing a deleted proxy's ID now use the asynchronous file API, as the rest of the agent does (flagged by SonarCloud).

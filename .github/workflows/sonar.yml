@@ -1,0 +1,35 @@
+name: SonarCloud
+
+# Scans every push to main, and on demand from the Actions tab. Separate from
+# test.yml and the release workflow, so a failed scan blocks neither.
+#
+# Replaces SonarCloud's Automatic Analysis, which stopped scanning pushes in
+# November 2026. Automatic Analysis must stay OFF in the SonarCloud project
+# (Administration → Analysis Method): with it on, SonarCloud refuses this scan.
+#
+# Needs the SONAR_TOKEN secret (SonarCloud → My Account → Security). Project
+# settings are in sonar-project.properties. Rust is read from source, so there
+# is nothing to build first.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: SonarCloud scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: new code is dated from git blame.
+          fetch-depth: 0
+
+      - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
