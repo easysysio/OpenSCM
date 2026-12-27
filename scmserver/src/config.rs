@@ -60,7 +60,11 @@ pub fn config_path() -> &'static str { CONFIG_PATH }
 #[derive(Debug, Deserialize, Clone, Serialize)]
 pub struct Config {
     pub server: ServerConfig,
+    /// Optional, like [key]: the paths in both are fixed, and
+    /// validate_and_setup_keys sets them whatever the file says.
+    #[serde(default)]
     pub database: DatabaseConfig,
+    #[serde(default)]
     pub key: KeyConfig,
 }
 
@@ -78,6 +82,7 @@ pub struct ServerConfig {
 #[derive(Debug, Deserialize, Clone, Serialize, Default)]
 pub struct DatabaseConfig {
     /// SQLite file path (used when db_type = "sqlite", the default).
+    #[serde(default)]
     pub path: String,
     /// Backend selector: "sqlite" (default), "mysql", or "postgres".
     pub db_type: Option<String>,
@@ -257,5 +262,44 @@ impl Config {
             }
         }
     }
-} 
+}
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Tests — which sections a TOML config file may leave out.
+// ─────────────────────────────────────────────────────────────────────────────
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The first TOML example on the Configuration page, as a reader copies it.
+    fn documented_example() -> &'static str {
+        let page = include_str!("../../docs/start/configuration.md");
+        let start = page.find("```toml").expect("a TOML example") + "```toml".len();
+        let len = page[start..].find("```").expect("the example ends");
+        &page[start..start + len]
+    }
+
+    #[test]
+    fn the_documented_example_loads() {
+        let text = documented_example();
+        assert!(text.contains("[database]"), "not the server example: {text}");
+        let cfg: Config = toml::from_str(text).expect("the documented example loads");
+        assert_eq!(cfg.server.port.as_deref(), Some("8000"));
+        assert_eq!(cfg.server.loglevel.as_deref(), Some("info"));
+    }
+
+    #[test]
+    fn database_and_key_sections_are_optional() {
+        let cfg: Config = toml::from_str("[server]\nport = \"9000\"\n").expect("[server] is enough");
+        assert_eq!(cfg.server.port.as_deref(), Some("9000"));
+    }
+
+    // Files written by the server itself hold every section.
+    #[test]
+    fn a_full_file_still_loads() {
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        let cfg: Config = toml::from_str(&text).unwrap();
+        assert_eq!(cfg.database.path, DB_PATH);
+        assert_eq!(cfg.key.private_key.as_deref(), Some(PRIVATE_KEY_PATH));
+    }
+}

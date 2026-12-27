@@ -488,9 +488,9 @@ content-type: application/json
 {"status":"ok"}
 ```
 
-Use for Kubernetes `livenessProbe`, the Docker image's `HEALTHCHECK`, and
-basic load-balancer pool-membership decisions. If `/health` ever stops
-returning 200, the orchestrator should restart the container.
+Use for Kubernetes `livenessProbe`, uptime monitors, and basic
+load-balancer pool-membership decisions. If `/health` ever stops returning
+200, the orchestrator should restart the container.
 
 ### `GET /ready` — readiness
 
@@ -528,22 +528,16 @@ pod in rotation while a rolling deploy runs migrations on the new one.
 
 === "Docker / Compose"
 
-    ```dockerfile
-    HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-      CMD curl -fsS http://localhost:8000/health || exit 1
+    The image holds only the server: no shell and no `curl`. A Docker
+    `HEALTHCHECK` that runs `curl` therefore always reports the container as
+    unhealthy. Check it from outside instead, on the Docker host or from your
+    monitoring:
+
+    ```bash
+    curl -fsS http://localhost:8000/health
     ```
 
-    ```yaml
-    # docker-compose.yml
-    services:
-      scmserver:
-        image: openscm/scmserver:latest
-        healthcheck:
-          test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
-          interval: 30s
-          timeout: 3s
-          retries: 3
-    ```
+    `restart: unless-stopped` restarts the container if the server exits.
 
 === "HAProxy"
 

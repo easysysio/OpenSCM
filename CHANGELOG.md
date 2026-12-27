@@ -6,6 +6,9 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- **A server config file no longer needs `[database]` and `[key]` sections.** The server refused to start without them, although it ignores the paths in them, so the example on the Configuration page didn't work. `[server]` alone is now enough. A test loads the documented example.
+
 ---
 
 ## [1.2.3] - 2026-12-26
