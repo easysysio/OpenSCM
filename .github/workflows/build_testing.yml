@@ -29,7 +29,7 @@ jobs:
           - universal2-apple-darwin
         include:
           - target: universal2-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
         exclude:
           # Server only supported on x86_64 and ARM64 (Linux) and x86_64 Windows
           - app: server

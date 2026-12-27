@@ -440,7 +440,9 @@ jobs:
   build-macos-client:
     name: macOS · Client
     needs: test
-    runs-on: macos-latest
+    # Intel: GitHub ran short of arm64 Macs and stalled 1.2.0 and 1.2.3.
+    # Both CPU types are built here either way. Retired in November 2027.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -458,6 +460,10 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin -p $APP_NAME
           cargo build --release --locked --target x86_64-apple-darwin  -p $APP_NAME
+
+          # Apple silicon refuses to run an unsigned arm64 binary. The linker
+          # signs it; make sure that also happened on this Intel machine.
+          codesign --verify --verbose target/aarch64-apple-darwin/release/$APP_NAME
 
           # Preserve thin binaries for agent bundling before lipo merges them
           cp target/aarch64-apple-darwin/release/$APP_NAME build/agents-raw-macos/scmclient-aarch64

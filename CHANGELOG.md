@@ -6,6 +6,9 @@ All notable changes to OpenSCM are documented here.
 
 ## [Unreleased]
 
+### Changed
+- **The macOS agent is built on GitHub's Intel Macs** (`macos-15-intel`) instead of `macos-latest`, whose arm64 machines were in short supply and stalled the 1.2.0 and 1.2.3 releases. The package still holds both CPU types, and the release build now checks that the arm64 agent is signed. Build tooling only: no change to the application.
+
 ### Fixed
 - **A server config file no longer needs `[database]` and `[key]` sections.** The server refused to start without them, although it ignores the paths in them, so the example on the Configuration page didn't work. `[server]` alone is now enough. A test loads the documented example.
 
